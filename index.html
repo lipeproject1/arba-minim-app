@@ -494,7 +494,7 @@ function calcCobro(){
   var total = r2(Math.max(0, t.sub - desc));
   var tp = c ? aPesos(total, c) : 0;
   var pagado = 0;
-  if (C.modo === 'usd' || C.modo === 'ars' || C.modo === 'transf') pagado = total;
+  if (C.modo === 'usd' || C.modo === 'ars' || C.modo === 'transf' || C.modo === 'zelle') pagado = total;
   if (C.modo === 'mixto') C.pagos.forEach(function(p){ var m = num(p.monto); pagado += enDolares(p.forma) ? m : (c ? m / c : 0); });
   pagado = r2(pagado);
   var falta = r2(total - pagado);
@@ -526,9 +526,9 @@ VISTAS.cobrar = function(){
   // Pago
   html += '<div class="card"><h3>¿Cómo paga?</h3><div class="opciones" id="modos">' +
     [['usd', '💵', 'Dólares', 'todo en efectivo'], ['ars', '💰', 'Pesos', 'efectivo, al blue'], ['transf', '🏦', 'Transferencia', 'en pesos, al blue'],
-     ['cc', '📒', 'Queda debiendo', 'cuenta corriente'], ['mixto', '➗', 'Parte y parte', 'mezcla o seña']].map(function(m){
+     ['zelle', '🇺🇸', 'Zelle', 'en dólares'], ['cc', '📒', 'Queda debiendo', 'cuenta corriente'], ['mixto', '➗', 'Parte y parte', 'mezcla o seña']].map(function(m){
       return '<button data-m="' + m[0] + '" class="' + (C.modo === m[0] ? 'act' : '') + '">' + m[1] + '<b>' + m[2] + '</b>' + m[3] + '</button>';
-    }).join('') + '</div><div id="mixto"></div></div>';
+    }).join('') + '</div><div id="mixto"></div><div id="pago-extra"></div></div>';
   // Notas
   html += '<div class="card"><h3>Notas (opcional)</h3><textarea class="in" id="notas" placeholder="Ej: retira el jueves">' + esc(C.notas) + '</textarea>' +
     (S.edicion ? '<label class="campo" style="margin-top:10px"><span>Motivo de la corrección</span><input class="in" id="motivo" value="' + esc(C.motivo) + '" placeholder="Ej: se cargó mal la cantidad"></label>' : '') + '</div>';
@@ -538,9 +538,10 @@ VISTAS.cobrar = function(){
   pintarCliente();
   pintarTotales();
   pintarMixto();
+  pintarExtra();
   $$('#desc-tipo button').forEach(function(b){ b.onclick = function(){ C.descTipo = b.dataset.t; if (!C.descTipo) C.descValor = ''; VISTAS.cobrar(); }; });
   var dv = $('#desc-val'); if (dv) { dv.oninput = function(){ C.descValor = dv.value; pintarTotales(); pintarMixto(); }; }
-  $$('#modos button').forEach(function(b){ b.onclick = function(){ C.modo = b.dataset.m; $$('#modos button').forEach(function(x){ x.className = x === b ? 'act' : ''; }); pintarTotales(); pintarMixto(); }; });
+  $$('#modos button').forEach(function(b){ b.onclick = function(){ C.modo = b.dataset.m; $$('#modos button').forEach(function(x){ x.className = x === b ? 'act' : ''; }); pintarTotales(); pintarMixto(); pintarExtra(); }; });
   $('#notas').oninput = function(){ C.notas = this.value; };
   if ($('#motivo')) $('#motivo').oninput = function(){ C.motivo = this.value; };
   $$('[data-precio]').forEach(function(b){ b.onclick = function(){
@@ -602,7 +603,8 @@ function pintarMixto(){
   z.innerHTML = '<div style="margin-top:12px">' + C.pagos.map(function(p, i){
     return '<div class="comp"><select class="in" data-pf="' + i + '">' + FORMAS.map(function(f){ return '<option value="' + esc(f[0]) + '"' + (p.forma === f[0] ? ' selected' : '') + '>' + esc(f[1]) + '</option>'; }).join('') + '</select>' +
       '<input class="in" style="width:130px" inputmode="decimal" data-pm="' + i + '" placeholder="' + (enDolares(p.forma) ? 'US$' : '$') + '" value="' + esc(p.monto) + '">' +
-      (C.pagos.length > 1 ? '<button class="x" data-px="' + i + '">✕</button>' : '') + '</div>';
+      (C.pagos.length > 1 ? '<button class="x" data-px="' + i + '">✕</button>' : '') + '</div>' +
+      (pideCuenta(p.forma) ? '<div style="margin:-2px 0 10px">' + htmlCuenta('mx' + i, p.cuenta) + '</div>' : '');
   }).join('') + '<button class="btn chico sec" id="mx-mas">+ Otra forma de pago</button>' +
     '<div id="mx-falta" style="margin-top:10px"></div></div>';
   var falta = function(){
@@ -610,11 +612,24 @@ function pintarMixto(){
     $('#mx-falta').innerHTML = kk.falta > 0.009 ? '<div class="aviso" style="margin:0">Paga ' + usd(kk.pagado) + '. Queda debiendo <b>' + usd(kk.falta) + '</b>' + (kk.cot ? ' (' + pesos(aPesos(kk.falta, kk.cot)) + ')' : '') + ' en cuenta corriente.</div>'
       : kk.falta < -0.009 ? '<div class="aviso rojo" style="margin:0">Lo que paga supera el total por ' + usd(-kk.falta) + '.</div>' : '<div class="aviso verde" style="margin:0">✔ Paga el total.</div>';
   };
-  $$('[data-pf]').forEach(function(s){ s.onchange = function(){ C.pagos[s.dataset.pf].forma = s.value; pintarMixto(); }; });
+  C.pagos.forEach(function(p, i){ if (pideCuenta(p.forma)) activarCuenta('mx' + i, function(v){ p.cuenta = v; }); });
+  $$('[data-pf]').forEach(function(s){ s.onchange = function(){ C.pagos[s.dataset.pf].forma = s.value; pintarMixto(); pintarExtra(); }; });
   $$('[data-pm]').forEach(function(s){ s.oninput = function(){ C.pagos[s.dataset.pm].monto = s.value; falta(); }; });
-  $$('[data-px]').forEach(function(s){ s.onclick = function(){ C.pagos.splice(s.dataset.px, 1); pintarMixto(); }; });
+  $$('[data-px]').forEach(function(s){ s.onclick = function(){ C.pagos.splice(s.dataset.px, 1); pintarMixto(); pintarExtra(); }; });
   $('#mx-mas').onclick = function(){ C.pagos.push({ forma: 'Pesos', monto: '' }); pintarMixto(); };
   falta();
+}
+
+// Cuenta y foto del comprobante cuando paga por transferencia o Zelle
+function pintarExtra(){
+  var C = S.cobro, z = $('#pago-extra'); if (!z) return;
+  var unico = C.modo === 'transf' || C.modo === 'zelle';
+  var mixto = C.modo === 'mixto' && C.pagos.some(function(p){ return pideCuenta(p.forma); });
+  if (!unico && !mixto) { z.innerHTML = ''; return; }
+  z.innerHTML = '<div style="margin-top:12px">' + (unico ? '<label class="campo"><span>¿A qué cuenta?</span>' + htmlCuenta('cb', C.cuenta) + '</label>' : '') +
+    htmlFoto('cb', C.foto, !C.foto && C.fotoPrevia ? '📷 Esta venta ya tiene foto del comprobante. Si subís otra, la reemplaza.' : '') + '</div>';
+  if (unico) activarCuenta('cb', function(v){ C.cuenta = v; });
+  activarFoto('cb', C.foto, function(f){ C.foto = f; });
 }
 
 function confirmarVenta(){
@@ -624,17 +639,20 @@ function confirmarVenta(){
   var pagos = [];
   if (C.modo === 'usd') pagos = [{ forma: 'Dólares', todo: true }];
   if (C.modo === 'ars') pagos = [{ forma: 'Pesos', todo: true }];
-  if (C.modo === 'transf') pagos = [{ forma: 'Transferencia', todo: true }];
-  if (C.modo === 'mixto') pagos = C.pagos.filter(function(p){ return num(p.monto) > 0; }).map(function(p){ return { forma: p.forma, monto: num(p.monto) }; });
+  if (C.modo === 'transf') pagos = [{ forma: 'Transferencia', todo: true, cuenta: C.cuenta }];
+  if (C.modo === 'zelle') pagos = [{ forma: 'Zelle', todo: true, cuenta: C.cuenta }];
+  if (C.modo === 'mixto') pagos = C.pagos.filter(function(p){ return num(p.monto) > 0; }).map(function(p){ return { forma: p.forma, monto: num(p.monto), cuenta: pideCuenta(p.forma) ? p.cuenta : '' }; });
+  if (pagos.some(function(p){ return /^Transferencia/.test(p.forma) && !p.cuenta; })) return toast('Poné a qué cuenta transfirió.', true);
   if ((C.modo === 'ars' || C.modo === 'transf') && !k.cot) return toast('Sin cotización del blue no se puede cobrar en pesos.', true);
   if (k.falta > 0.009 && !C.cliente && !C.nuevo) return toast('Queda saldo pendiente: elegí o cargá el cliente.', true);
   var datos = {
     items: Object.keys(S.carrito).map(function(c){ var x = S.carrito[c]; return { codigo: c, cantidad: x.cantidad, precio: x.precio }; }),
     clienteId: C.cliente ? C.cliente.id : '', clienteNuevo: C.cliente ? null : C.nuevo,
     descuento: { tipo: C.descTipo, valor: num(C.descValor) }, pagos: pagos, notas: C.notas,
-    cotizacion: k.cot, mandarMail: !!(mailCliente() && C.mandarMail), motivo: C.motivo
+    cotizacion: k.cot, mandarMail: !!(mailCliente() && C.mandarMail), motivo: C.motivo,
+    foto: C.foto ? { tipo: C.foto.tipo, base64: C.foto.base64 } : null
   };
-  var b = $('#confirmar'); b.disabled = true; b.textContent = 'Guardando…';
+  var b = $('#confirmar'); b.disabled = true; b.textContent = C.foto ? 'Subiendo foto…' : 'Guardando…';
   var accion = S.edicion ? 'editarVenta' : 'crearVenta';
   if (S.edicion) datos.nro = S.edicion.nro;
   api(accion, datos).then(function(v){
@@ -761,7 +779,8 @@ VISTAS.venta = function(p){
       '<div class="card"><h3>Detalle</h3><table class="t">' + v.detalle.map(function(it){ return '<tr><td>' + it.cantidad + ' × ' + esc(it.nombre) + '<div class="muted">' + usd(it.precio) + ' c/u</div></td><td class="n">' + usd(it.precio * it.cantidad) + '</td></tr>'; }).join('') +
       (v.descuento > 0 ? '<tr><td>Descuento ' + esc(v.descuento_texto) + '</td><td class="n">− ' + usd(v.descuento) + '</td></tr>' : '') +
       '<tr><td><b>Total</b></td><td class="n"><b>' + usd(v.total) + '</b></td></tr><tr><td class="muted">En pesos (blue ' + pesos(v.cotizacion) + ')</td><td class="n muted">' + pesos(v.total_pesos) + '</td></tr></table></div>' +
-      '<div class="card"><h3>Pagos</h3>' + (v.pagos.length ? '<table class="t">' + v.pagos.map(function(pg){ return '<tr><td>' + esc(nombreForma(pg.forma)) + (pg.cuenta ? ' <span class="muted">a ' + esc(pg.cuenta) + '</span>' : '') + (pg.moneda === 'ARS' ? ' <span class="muted">' + pesos(pg.monto) + '</span>' : '') + '</td><td class="n">' + usd(pg.monto_usd) + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin pagos en el momento (cuenta corriente).</div>') + '</div>' +
+      '<div class="card"><h3>Pagos</h3>' + (v.pagos.length ? '<table class="t">' + v.pagos.map(function(pg){ return '<tr><td>' + esc(nombreForma(pg.forma)) + (pg.cuenta ? ' <span class="muted">a ' + esc(pg.cuenta) + '</span>' : '') + (pg.moneda === 'ARS' ? ' <span class="muted">' + pesos(pg.monto) + '</span>' : '') +
+        (pg.foto_id && dueno ? '<br><button class="btn chico sec" style="margin-top:4px;padding:4px 10px" data-foto="' + esc(pg.id) + '">📷 Ver comprobante</button>' : '') + '</td><td class="n">' + usd(pg.monto_usd) + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin pagos en el momento (cuenta corriente).</div>') + '</div>' +
       (v.notas ? '<div class="card"><h3>Notas</h3>' + esc(v.notas) + '</div>' : '') +
       ((v.mail || v.modificada) ? '<div class="muted" style="margin:0 4px 12px">' + (v.mail ? '📧 ' + esc(v.mail) + '<br>' : '') + (v.modificada ? '✏️ Modificada ' + esc(v.modificada) : '') + '</div>' : '') +
       '<div class="pila">' + botonesComprobante(v) +
@@ -770,6 +789,9 @@ VISTAS.venta = function(p){
       (dueno && v.estado !== 'anulada' ? '<button class="btn full rojo" id="v-anular">Anular venta</button>' : '') + '</div>';
     $('#vista').innerHTML = html;
     activarComprobante(v);
+    var vistas = {};
+    $$('[data-foto]').forEach(function(b){ var pg = v.pagos.filter(function(x){ return x.id === b.dataset.foto; })[0];
+      if (vistas[pg.foto_id]) { b.remove(); return; } vistas[pg.foto_id] = 1; b.onclick = function(){ verFotoPago(b.dataset.foto); }; });
     if ($('#v-corr')) $('#v-corr').onclick = function(){ empezarEdicion(v); };
     if ($('#v-cli')) $('#v-cli').onclick = function(){ abrir('cliente', { id: v.cliente_id }); };
     if ($('#v-anular')) $('#v-anular').onclick = function(){
@@ -787,8 +809,11 @@ function empezarEdicion(v){
   if (v.cliente_datos) { C.cliente = v.cliente_datos; C.clienteId = v.cliente_datos.id; }
   if (v.descuento > 0) { if (/%$/.test(v.descuento_texto)) { C.descTipo = '%'; C.descValor = String(num(v.descuento_texto)); } else { C.descTipo = 'usd'; C.descValor = String(v.descuento); } }
   if (!v.pagos.length) C.modo = 'cc';
-  else if (v.pagos.length === 1 && Math.abs(v.pagos[0].monto_usd - v.total) < 0.01) C.modo = { 'Dólares': 'usd', 'Pesos': 'ars', 'Transferencia': 'transf' }[v.pagos[0].forma];
-  else { C.modo = 'mixto'; C.pagos = v.pagos.map(function(pg){ return { forma: pg.forma, monto: String(pg.monto) }; }); }
+  else if (v.pagos.length === 1 && Math.abs(v.pagos[0].monto_usd - v.total) < 0.01 && { 'Dólares': 1, 'Pesos': 1, 'Transferencia': 1, 'Zelle': 1 }[v.pagos[0].forma]) {
+    C.modo = { 'Dólares': 'usd', 'Pesos': 'ars', 'Transferencia': 'transf', 'Zelle': 'zelle' }[v.pagos[0].forma]; C.cuenta = v.pagos[0].cuenta || '';
+  }
+  else { C.modo = 'mixto'; C.pagos = v.pagos.map(function(pg){ return { forma: pg.forma, monto: String(pg.monto), cuenta: pg.cuenta || '' }; }); }
+  C.fotoPrevia = v.pagos.some(function(pg){ return pg.foto_id; });
   C.notas = v.notas; C.mandarMail = false;
   S.cobro = C; S.pila = [];
   ir('vender');
@@ -873,9 +898,48 @@ VISTAS.cliente = function(p){
   }).catch(fallo);
 };
 
-var FORMAS = [['Dólares', 'Efectivo en dólares'], ['Pesos', 'Efectivo en pesos'], ['Transferencia', 'Transferencia en pesos'], ['Transferencia US$', 'Transferencia en dólares']];
+var FORMAS = [['Dólares', 'Efectivo en dólares'], ['Pesos', 'Efectivo en pesos'], ['Transferencia', 'Transferencia en pesos'], ['Transferencia US$', 'Transferencia en dólares'], ['Zelle', 'Zelle (dólares)']];
 function nombreForma(f){ var x = FORMAS.filter(function(k){ return k[0] === f; })[0]; return x ? x[1] : f; }
-function enDolares(f){ return f === 'Dólares' || f === 'Transferencia US$'; }
+function enDolares(f){ return f === 'Dólares' || f === 'Transferencia US$' || f === 'Zelle'; }
+function pideCuenta(f){ return /^Transferencia/.test(f) || f === 'Zelle'; }
+
+// Elegir la cuenta (de la lista de Ajustes, u "Otra" escrita a mano)
+function htmlCuenta(pref, valor){
+  var cuentas = S.datos.config.cuentas || [];
+  if (!cuentas.length) return '<input class="in" id="' + pref + '-co" placeholder="Ej: Galicia, Mercado Pago, Zelle" value="' + esc(valor || '') + '">' +
+    '<div class="muted" style="margin-top:4px">Tip: cargá tus cuentas en Más → Ajustes y acá las elegís de una lista.</div>';
+  var enLista = !valor || cuentas.indexOf(valor) >= 0;
+  return '<select class="in" id="' + pref + '-c">' + cuentas.map(function(k){ return '<option' + (k === valor ? ' selected' : '') + '>' + esc(k) + '</option>'; }).join('') +
+    '<option value="__otra"' + (enLista ? '' : ' selected') + '>Otra…</option></select>' +
+    '<input class="in" id="' + pref + '-co" placeholder="Nombre de la cuenta" value="' + (enLista ? '' : esc(valor)) + '" style="' + (enLista ? 'display:none;' : '') + 'margin-top:6px">';
+}
+function activarCuenta(pref, alCambiar){
+  var sel = $('#' + pref + '-c'), inp = $('#' + pref + '-co');
+  var leer = function(){ return sel && sel.value !== '__otra' ? sel.value : (inp.value || '').trim(); };
+  if (sel) sel.onchange = function(){ inp.style.display = sel.value === '__otra' ? 'block' : 'none'; alCambiar(leer()); };
+  inp.oninput = function(){ alCambiar(leer()); };
+  alCambiar(leer());
+}
+// Subir foto o captura del comprobante
+function htmlFoto(pref, foto, aviso){
+  return '<div class="campo"><span class="muted">Foto o captura del comprobante (opcional)</span>' +
+    '<label class="btn chico sec" style="width:100%;margin-top:6px">📷 Subir foto o captura<input type="file" id="' + pref + '-foto" accept="image/*" style="display:none"></label>' +
+    '<div id="' + pref + '-prev" style="margin-top:8px">' + (aviso ? '<div class="muted">' + aviso + '</div>' : '') + '</div></div>';
+}
+function activarFoto(pref, foto, alCambiar){
+  var prev = $('#' + pref + '-prev'), inp = $('#' + pref + '-foto');
+  var mostrar = function(f){
+    prev.innerHTML = '<div style="display:flex;gap:10px;align-items:center"><img src="' + f.vista + '" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--linea)">' +
+      '<span class="muted" style="flex:1">Foto lista ✓</span><button class="x" id="' + pref + '-fx">✕</button></div>';
+    $('#' + pref + '-fx').onclick = function(){ alCambiar(null); prev.innerHTML = ''; inp.value = ''; };
+  };
+  if (foto) mostrar(foto);
+  inp.onchange = function(){
+    var a = inp.files && inp.files[0]; if (!a) return;
+    prev.innerHTML = '<div class="muted">Preparando la foto…</div>';
+    achicarFoto(a).then(function(f){ alCambiar(f); mostrar(f); }).catch(function(e){ prev.innerHTML = ''; fallo(e); });
+  };
+}
 
 // Achica la foto en el celular antes de mandarla (sube rápido aunque la señal sea mala).
 function achicarFoto(archivo){
@@ -908,16 +972,14 @@ function verFotoPago(id){
 }
 
 function formPago(c, saldo){
-  var b = cot(), cuentas = (S.datos.config.cuentas || []), foto = null;
+  var b = cot(), foto = null, cuenta = '';
   var h = abrirHoja('<h2>Pago de ' + esc(c.nombre) + '</h2>' + (saldo > 0.009 ? '<p>Debe <b>' + usd(saldo) + '</b>' + (b ? ' (' + pesos(aPesos(saldo, b)) + ')' : '') + '</p>' : '') +
     '<label class="campo"><span>Cómo pagó</span><select class="in" id="fp-f">' + FORMAS.map(function(f){ return '<option value="' + esc(f[0]) + '">' + esc(f[1]) + '</option>'; }).join('') + '</select></label>' +
     '<div id="fp-cuenta"></div>' +
     '<label class="campo"><span id="fp-l">Monto en US$</span><input class="in" id="fp-m" inputmode="decimal"></label>' +
     (saldo > 0.009 ? '<button class="btn chico sec" id="fp-todo" style="margin-bottom:12px">Paga todo</button>' : '') +
     '<div class="muted" id="fp-eq" style="margin-bottom:10px"></div>' +
-    '<div class="campo"><span class="muted">Foto o captura del comprobante (opcional)</span>' +
-      '<label class="btn chico sec" style="width:100%;margin-top:6px">📷 Subir foto o captura<input type="file" id="fp-foto" accept="image/*" style="display:none"></label>' +
-      '<div id="fp-prev" style="margin-top:8px"></div></div>' +
+    htmlFoto('fp') +
     '<label class="campo"><span>Nota (opcional)</span><input class="in" id="fp-n" placeholder="Ej: le dio el hijo"></label>' +
     (c.mail ? '<label style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="fp-mail" checked style="width:20px;height:20px"> Avisarle por mail a ' + esc(c.mail) + '</label>' : '') +
     '<div class="fila-btn"><button class="btn sec" id="fp-no">Cancelar</button><button class="btn" id="fp-ok">Registrar</button></div>');
@@ -925,13 +987,9 @@ function formPago(c, saldo){
   var montoTodo = function(){ return enDolares($('#fp-f').value) ? r2(saldo) : aPesos(saldo, b); };
   var pintarCuenta = function(){
     var z = $('#fp-cuenta');
-    if (!/^Transferencia/.test($('#fp-f').value)) { z.innerHTML = ''; return; }
-    z.innerHTML = '<label class="campo"><span>¿A qué cuenta?</span>' + (cuentas.length ?
-      '<select class="in" id="fp-c">' + cuentas.map(function(k){ return '<option>' + esc(k) + '</option>'; }).join('') + '<option value="__otra">Otra…</option></select>' +
-      '<input class="in" id="fp-co" placeholder="Nombre de la cuenta" style="display:none;margin-top:6px">'
-      : '<input class="in" id="fp-co" placeholder="Ej: Galicia, Mercado Pago"><div class="muted" style="margin-top:4px">Tip: cargá tus cuentas en Más → Ajustes y acá las elegís de una lista.</div>') + '</label>';
-    var sel = $('#fp-c');
-    if (sel) sel.onchange = function(){ $('#fp-co').style.display = sel.value === '__otra' ? 'block' : 'none'; };
+    if (!pideCuenta($('#fp-f').value)) { z.innerHTML = ''; cuenta = ''; return; }
+    z.innerHTML = '<label class="campo"><span>¿A qué cuenta?</span>' + htmlCuenta('fp', cuenta) + '</label>';
+    activarCuenta('fp', function(v){ cuenta = v; });
   };
   var act = function(){
     var f = $('#fp-f').value, m = num($('#fp-m').value);
@@ -941,27 +999,14 @@ function formPago(c, saldo){
   $('#fp-f', h).onchange = function(){ pintarCuenta(); if (todo) $('#fp-m').value = montoTodo(); act(); };
   $('#fp-m', h).oninput = function(){ todo = false; act(); };
   if ($('#fp-todo', h)) $('#fp-todo', h).onclick = function(){ todo = true; $('#fp-m').value = montoTodo(); act(); };
-  $('#fp-foto', h).onchange = function(){
-    var a = this.files && this.files[0]; if (!a) return;
-    $('#fp-prev').innerHTML = '<div class="muted">Preparando la foto…</div>';
-    achicarFoto(a).then(function(f){
-      foto = f;
-      $('#fp-prev').innerHTML = '<div style="display:flex;gap:10px;align-items:center"><img src="' + f.vista + '" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--linea)">' +
-        '<span class="muted" style="flex:1">Foto lista ✓</span><button class="x" id="fp-fx">✕</button></div>';
-      $('#fp-fx').onclick = function(){ foto = null; $('#fp-prev').innerHTML = ''; $('#fp-foto').value = ''; };
-    }).catch(function(e){ $('#fp-prev').innerHTML = ''; fallo(e); });
-  };
+  activarFoto('fp', null, function(f){ foto = f; });
   $('#fp-no', h).onclick = cerrarHoja;
   $('#fp-ok', h).onclick = function(){
     var f = $('#fp-f').value, m = num($('#fp-m').value);
     if (!(m > 0)) return toast('Poné el monto.', true);
-    var cuenta = '';
-    if (/^Transferencia/.test(f)) {
-      cuenta = $('#fp-c') && $('#fp-c').value !== '__otra' ? $('#fp-c').value : ($('#fp-co').value || '').trim();
-      if (!cuenta) return toast('Poné a qué cuenta transfirió.', true);
-    }
+    if (/^Transferencia/.test(f) && !cuenta) return toast('Poné a qué cuenta transfirió.', true);
     var pago = todo ? { forma: f, todo: true } : { forma: f, monto: m };
-    pago.cuenta = cuenta; pago.nota = $('#fp-n').value;
+    pago.cuenta = pideCuenta(f) ? cuenta : ''; pago.nota = $('#fp-n').value;
     var bt = $('#fp-ok'); bt.disabled = true; bt.textContent = foto ? 'Subiendo foto…' : 'Guardando…';
     api('registrarPago', { clienteId: c.id, pagos: [pago], cotizacion: b, foto: foto ? { tipo: foto.tipo, base64: foto.base64 } : null, avisarMail: !!($('#fp-mail') && $('#fp-mail').checked) }).then(function(r){
       cerrarHoja(); toast(r.saldo > 0.009 ? 'Pago registrado. Saldo: ' + usd(r.saldo) : '¡Cuenta al día!');
