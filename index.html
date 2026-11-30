@@ -33,6 +33,8 @@ nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;background:#fff;borde
 nav.tabs button{flex:1;background:none;border:0;padding:8px 2px 7px;font-size:11px;color:var(--gris);display:flex;
   flex-direction:column;align-items:center;gap:2px}
 nav.tabs button .ic{font-size:21px;line-height:1}
+nav.tabs button{position:relative}
+.badge-tab{position:absolute;top:3px;left:calc(50% + 6px);background:var(--rojo);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:1px 6px}
 nav.tabs button.act{color:var(--verde);font-weight:600}
 .card{background:#fff;border-radius:14px;box-shadow:var(--sombra);padding:14px;margin-bottom:12px}
 .card h3{margin:0 0 10px;font-size:15px;color:var(--gris);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
@@ -271,7 +273,9 @@ function pintarTabs(){
   var raiz = S.pila.length ? S.pila[0].vista : S.vista;
   $('#tabs').style.display = 'flex';
   $('#tabs').innerHTML = tabs.map(function(t){
-    return '<button data-tab="' + t[0] + '" class="' + (raiz === t[0] ? 'act' : '') + '"><span class="ic">' + t[1] + '</span>' + t[2] + '</button>';
+    var nuevos = t[0] === 'ventas' && S.datos && S.datos.pedidosNuevos;
+    return '<button data-tab="' + t[0] + '" class="' + (raiz === t[0] ? 'act' : '') + '"><span class="ic">' + t[1] + '</span>' + t[2] +
+      (nuevos ? '<span class="badge-tab">' + nuevos + '</span>' : '') + '</button>';
   }).join('');
   $$('#tabs button').forEach(function(b){ b.onclick = function(){
     if (b.dataset.tab === 'salir') return salir();
@@ -420,6 +424,7 @@ VISTAS.vender = function(){
   var prods = productosVenta();
   var html = '';
   if (S.edicion) html += '<div class="edicion"><b>✏️ Corrigiendo la venta Nº ' + S.edicion.nro + '</b><button class="btn chico sec" id="cancelar-ed">Cancelar</button></div>';
+  if (S.pedido) html += '<div class="edicion"><b>📥 Venta del pedido ' + esc(S.pedido.id) + ' de ' + esc(S.pedido.nombre) + '</b><button class="btn chico sec" id="cancelar-ped">Soltar</button></div>';
   if (!S.datos.blue) html += '<div class="aviso rojo">No se pudo traer el dólar blue. ' + esc(S.datos.errorBlue || '') + '</div>';
   html += '<div class="prods">' + prods.map(function(p){
     var c = S.carrito[p.codigo], q = c ? c.cantidad : 0;
@@ -455,6 +460,7 @@ VISTAS.vender = function(){
     inp.onchange = function(){ var c = S.carrito[cod]; if (c && !c.cantidad && c.precio === undefined) delete S.carrito[cod]; };
   });
   if (S.edicion) $('#cancelar-ed').onclick = cancelarEdicion;
+  if (S.pedido) $('#cancelar-ped').onclick = function(){ S.pedido = null; S.carrito = {}; S.cobro = null; ir('pedidos'); };
   pintarBarra();
 };
 
@@ -657,9 +663,10 @@ function confirmarVenta(){
   var b = $('#confirmar'); b.disabled = true; b.textContent = C.foto ? 'Subiendo foto…' : 'Guardando…';
   var accion = S.edicion ? 'editarVenta' : 'crearVenta';
   if (S.edicion) datos.nro = S.edicion.nro;
+  if (S.pedido && !S.edicion) datos.pedidoId = S.pedido.id;
   api(accion, datos).then(function(v){
     var eraEdicion = !!S.edicion;
-    S.carrito = {}; S.cobro = null; S.edicion = null; S.pila = [];
+    S.carrito = {}; S.cobro = null; S.edicion = null; S.pedido = null; S.pila = [];
     ir('listo', { venta: v, edicion: eraEdicion });
     refrescar().catch(function(){});
   }).catch(function(e){ fallo(e); b.disabled = false; b.textContent = S.edicion ? 'Guardar corrección' : 'Confirmar venta'; });
@@ -750,6 +757,8 @@ VISTAS.ventas = function(p){
       html += '<div class="fila-btn" style="margin-bottom:10px"><select class="in" id="v-temp">' + temps.map(function(t){ return '<option' + (t == temp ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>' +
         '<input class="in" id="v-q" placeholder="Buscar cliente o Nº"></div>';
     }
+    if (dueno) html += '<button class="btn full ' + (S.datos.pedidosNuevos ? 'oro' : 'sec') + '" id="v-ped" style="margin-bottom:10px">📥 Pedidos de la página' +
+      (S.datos.pedidosNuevos ? ' · ' + S.datos.pedidosNuevos + ' nuevo' + (S.datos.pedidosNuevos > 1 ? 's' : '') : '') + '</button>';
     html += '<div class="card lista" id="v-lista"></div>';
     $('#vista').innerHTML = html;
     var pintar = function(){
@@ -763,6 +772,7 @@ VISTAS.ventas = function(p){
       }).join('') : '<div class="vacio">' + (dueno ? 'No hay ventas.' : 'Todavía no hiciste ventas hoy.') + '</div>';
       $$('#v-lista [data-nro]').forEach(function(d){ d.onclick = function(){ abrir('venta', { nro: Number(d.dataset.nro) }); }; });
     };
+    if (dueno) $('#v-ped').onclick = function(){ abrir('pedidos'); };
     if (dueno) { $('#v-temp').onchange = function(){ ir('ventas', { temporada: Number(this.value) }); }; $('#v-q').oninput = pintar; }
     pintar();
   }).catch(fallo);
@@ -1050,7 +1060,8 @@ VISTAS.cuentas = function(){
 VISTAS.mas = function(){
   cabecera('Más', false);
   var u = S.datos.usuario;
-  var items = [['cajas', '🏦', 'Cuentas y cajas', 'Cuánta plata hay en cada cuenta y en efectivo'],
+  var items = [['pedidos', '📥', 'Pedidos de la página', 'Lo que piden los clientes online, y el link para compartir'],
+    ['cajas', '🏦', 'Cuentas y cajas', 'Cuánta plata hay en cada cuenta y en efectivo'],
     ['resumen', '📊', 'Resumen y caja', 'Lo vendido y cobrado, hoy y en la temporada'], ['stock', '📦', 'Stock', 'Cuánto queda y cargar mercadería'],
     ['productos', '🏷️', 'Productos y precios', 'Sets, precios y qué lleva cada uno'], ['usuarios', '🧑‍💼', 'Usuarios', 'Agregar vendedores y cambiar PIN'],
     ['ajustes', '⚙️', 'Ajustes', 'Nombre, teléfono, descuentos, dólar'], ['historial', '🕘', 'Historial de cambios', 'Quién hizo qué y cuándo']];
@@ -1197,6 +1208,88 @@ VISTAS.ajustes = function(){
     };
   }).catch(fallo);
 };
+
+// ===========================================================================
+// PEDIDOS DE LA PÁGINA
+// ===========================================================================
+var PAGINA_PEDIDOS = 'https://lipeproject1.github.io/arba-minim-app/pedidos.html';
+
+VISTAS.pedidos = function(p){
+  cabecera('Pedidos de la página', true);
+  var filtro = p.filtro || 'nuevo';
+  $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
+  api('pedidos').then(function(lista){
+    if (S.vista !== 'pedidos') return;
+    S.datos.pedidosNuevos = lista.filter(function(x){ return x.estado === 'nuevo'; }).length; pintarTabs();
+    var estados = { nuevo: ['Nuevo', 'oro'], vendido: ['Vendido', 'ok'], cancelado: ['Cancelado', ''] };
+    var l = lista.filter(function(x){ return filtro === 'todos' || x.estado === filtro; });
+    var html = '<div class="card"><h3>Link para tus clientes</h3><div style="word-break:break-all;font-size:14px;margin-bottom:10px">' + esc(PAGINA_PEDIDOS) + '</div>' +
+      '<div class="fila-btn"><button class="btn chico sec" id="pd-copiar">📋 Copiar link</button>' +
+      '<a class="btn chico wa" target="_blank" rel="noopener" href="' + esc(linkWa('', 'Ya podés hacer tu pedido de Arba Minim para Sucot acá: ' + PAGINA_PEDIDOS)) + '">🟢 Compartir</a>' +
+      '<a class="btn chico sec" target="_blank" rel="noopener" href="' + esc(PAGINA_PEDIDOS) + '">👁️ Ver página</a></div></div>' +
+      '<div class="seg" style="margin-bottom:12px">' + [['nuevo', 'Nuevos'], ['vendido', 'Vendidos'], ['todos', 'Todos']].map(function(f){
+        return '<button data-f="' + f[0] + '" class="' + (filtro === f[0] ? 'act' : '') + '">' + f[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="card lista">' + (l.length ? l.map(function(x){
+        var e = estados[x.estado] || [x.estado, ''];
+        return '<div class="item clic" data-id="' + esc(x.id) + '"><div class="info"><div class="t">' + esc(x.id) + ' · ' + esc(x.nombre) + '</div>' +
+          '<div class="s">' + fecha(x.fecha) + ' · ' + esc(x.items.map(function(it){ return it.cantidad + ' ' + it.nombre; }).join(', ')) + '</div></div>' +
+          '<div class="d"><b>' + usd(x.total) + '</b><br><span class="badge ' + e[1] + '">' + e[0] + '</span></div></div>';
+      }).join('') : '<div class="vacio">' + (filtro === 'nuevo' ? 'No hay pedidos nuevos.' : 'No hay pedidos.') + '</div>') + '</div>';
+    $('#vista').innerHTML = html;
+    $('#pd-copiar').onclick = function(){
+      var ok = function(){ toast('Link copiado'); };
+      if (navigator.clipboard) navigator.clipboard.writeText(PAGINA_PEDIDOS).then(ok).catch(function(){ preguntar({ titulo: 'Link para tus clientes', campo: 'Copialo de acá', valor: PAGINA_PEDIDOS }); });
+      else preguntar({ titulo: 'Link para tus clientes', campo: 'Copialo de acá', valor: PAGINA_PEDIDOS });
+    };
+    $$('[data-f]').forEach(function(b){ b.onclick = function(){ ir('pedidos', { filtro: b.dataset.f }); }; });
+    $$('[data-id]').forEach(function(d){ d.onclick = function(){ verPedido(lista.filter(function(x){ return x.id === d.dataset.id; })[0], filtro); }; });
+  }).catch(fallo);
+};
+
+function verPedido(x, filtro){
+  var msg = 'Hola ' + x.nombre.split(' ')[0] + '! Te escribo de ' + S.datos.config.negocio + ' por tu pedido ' + x.id + ': ' +
+    x.items.map(function(it){ return it.cantidad + ' ' + it.nombre; }).join(', ') + '. Total ' + usd(x.total) + '. ';
+  var h = abrirHoja('<h2>Pedido ' + esc(x.id) + '</h2>' +
+    '<div><b>' + esc(x.nombre) + '</b></div><div class="muted">WhatsApp ' + esc(x.telefono) + (x.mail ? ' · ' + esc(x.mail) : '') + '</div>' +
+    '<div class="muted">' + fecha(x.fecha) + '</div>' +
+    '<table class="t" style="margin:10px 0">' + x.items.map(function(it){ return '<tr><td>' + it.cantidad + ' × ' + esc(it.nombre) + '</td><td class="n">' + usd(it.cantidad * it.precio) + '</td></tr>'; }).join('') +
+    '<tr><td><b>Total</b></td><td class="n"><b>' + usd(x.total) + '</b></td></tr></table>' +
+    '<div>' + (x.entrega === 'envio' ? '🚚 <b>Envío a:</b> ' + esc(x.direccion) : '🏠 <b>Retira</b>') + '</div>' +
+    (x.notas ? '<div style="margin-top:6px">📝 ' + esc(x.notas) + '</div>' : '') +
+    (x.estado === 'vendido' ? '<div class="aviso verde" style="margin-top:10px">Ya se hizo la venta Nº ' + esc(x.venta_nro) + '.</div>' : '') +
+    (x.estado === 'cancelado' ? '<div class="aviso rojo" style="margin-top:10px">Cancelado' + (x.motivo ? ': ' + esc(x.motivo) : '') + '</div>' : '') +
+    '<div class="pila" style="margin-top:12px"><a class="btn full wa" target="_blank" rel="noopener" href="' + esc(linkWa(x.telefono, msg)) + '">🟢 Escribirle por WhatsApp</a>' +
+    (x.estado === 'nuevo' ? '<button class="btn full oro" id="pv-vender">🛒 Convertir en venta</button><button class="btn full rojo" id="pv-cancelar">Cancelar pedido</button>' : '') +
+    (x.estado === 'cancelado' ? '<button class="btn full sec" id="pv-reabrir">Volver a abrir</button>' : '') +
+    (x.estado === 'vendido' ? '<button class="btn full sec" id="pv-venta">Ver la venta</button>' : '') +
+    '<button class="btn full sec" id="pv-cerrar">Cerrar</button></div>');
+  $('#pv-cerrar', h).onclick = cerrarHoja;
+  if ($('#pv-vender', h)) $('#pv-vender', h).onclick = function(){ cerrarHoja(); venderPedido(x); };
+  if ($('#pv-venta', h)) $('#pv-venta', h).onclick = function(){ cerrarHoja(); abrir('venta', { nro: Number(x.venta_nro) }); };
+  if ($('#pv-cancelar', h)) $('#pv-cancelar', h).onclick = function(){
+    preguntar({ titulo: 'Cancelar pedido ' + x.id, campo: 'Motivo (opcional)', boton: 'Cancelar pedido', peligro: true }).then(function(m){
+      if (m === null) return; api('cancelarPedido', { id: x.id, motivo: m }).then(function(){ toast('Pedido cancelado'); ir('pedidos', { filtro: filtro }); }).catch(fallo); });
+  };
+  if ($('#pv-reabrir', h)) $('#pv-reabrir', h).onclick = function(){
+    api('cancelarPedido', { id: x.id, reabrir: true }).then(function(){ cerrarHoja(); toast('Pedido abierto de nuevo'); ir('pedidos', { filtro: 'nuevo' }); }).catch(fallo);
+  };
+}
+
+// Pasa el pedido a la pantalla de venta: productos, cliente y notas ya cargados.
+function venderPedido(x){
+  var faltan = x.items.filter(function(it){ return !S.datos.productos.some(function(p){ return p.codigo === it.codigo && p.activo; }); });
+  if (faltan.length) return toast('Hay productos del pedido que ya no se venden: ' + faltan.map(function(it){ return it.nombre; }).join(', '), true);
+  S.edicion = null; S.carrito = {};
+  x.items.forEach(function(it){ S.carrito[it.codigo] = { cantidad: it.cantidad }; });
+  var C = nuevoCobro();
+  var tel = String(x.telefono).replace(/\D/g, '').slice(-8);
+  var cli = tel.length === 8 && S.datos.clientes.filter(function(c){ return String(c.telefono).replace(/\D/g, '').slice(-8) === tel; })[0];
+  if (cli) { C.cliente = cli; C.clienteId = cli.id; }
+  else C.nuevo = { nombre: x.nombre, telefono: x.telefono, mail: x.mail };
+  C.notas = 'Pedido ' + x.id + ' de la página. ' + (x.entrega === 'envio' ? 'Envío a: ' + x.direccion + '. ' : 'Retira. ') + (x.notas || '');
+  S.cobro = C; S.pedido = x; S.pila = [];
+  ir('vender');
+}
 
 // ===========================================================================
 // CUENTAS Y CAJAS
