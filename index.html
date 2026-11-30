@@ -52,6 +52,10 @@ nav.tabs button.act{color:var(--verde);font-weight:600}
 .cant button{width:40px;height:40px;border-radius:50%;border:0;background:var(--verde);color:#fff;font-size:22px;line-height:1}
 .cant button.menos{background:#fff;color:var(--verde);border:2px solid var(--verde)}
 .cant span{min-width:24px;text-align:center;font-weight:700;font-size:18px}
+.cant input{width:56px;height:40px;border:1.5px solid #cfcfcf;border-radius:10px;text-align:center;font-weight:700;font-size:18px;background:#fff;padding:0}
+.cant input:focus{outline:none;border-color:var(--verde2)}
+.cant input::placeholder{color:#c4c4c4;font-weight:400}
+.cant button.menos:disabled{opacity:.35}
 .mas-uno{width:44px;height:44px;border-radius:50%;border:2px solid var(--verde);background:#fff;color:var(--verde);font-size:24px}
 .barra{position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom));z-index:15;padding:0 12px 10px;
   display:flex;justify-content:center;pointer-events:none}
@@ -423,13 +427,32 @@ VISTAS.vender = function(){
     return '<div class="prod' + (q ? ' sel' : '') + '" data-cod="' + esc(p.codigo) + '"><div class="info"><div class="nom">' + esc(p.nombre) + '</div>' +
       (p.detalle ? '<div class="det">' + esc(p.detalle) + '</div>' : '') +
       '<div class="pie"><span class="precio">' + usd(precioDe(p.codigo)) + '</span>' + dtxt + '</div></div>' +
-      (q ? '<div class="cant"><button class="menos" data-menos="' + esc(p.codigo) + '">−</button><span>' + q + '</span><button data-mas="' + esc(p.codigo) + '">+</button></div>'
-         : '<button class="mas-uno" data-mas="' + esc(p.codigo) + '">+</button>') + '</div>';
+      '<div class="cant"><button class="menos" data-menos="' + esc(p.codigo) + '"' + (q ? '' : ' disabled') + '>−</button>' +
+      '<input data-q="' + esc(p.codigo) + '" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0" value="' + (q || '') + '" aria-label="Cantidad de ' + esc(p.nombre) + '">' +
+      '<button data-mas="' + esc(p.codigo) + '">+</button></div></div>';
   }).join('') + '</div>';
   $('#vista').innerHTML = html;
   $$('[data-mas]').forEach(function(b){ b.onclick = function(e){ e.stopPropagation(); cambiarCant(b.dataset.mas, 1); }; });
   $$('[data-menos]').forEach(function(b){ b.onclick = function(e){ e.stopPropagation(); cambiarCant(b.dataset.menos, -1); }; });
   $$('.prod').forEach(function(d){ d.onclick = function(){ cambiarCant(d.dataset.cod, 1); }; });
+  // Cantidad escrita a mano (para los que llevan muchos)
+  $$('[data-q]').forEach(function(inp){
+    var cod = inp.dataset.q;
+    inp.onclick = function(e){ e.stopPropagation(); };
+    inp.onfocus = function(){ inp.select(); };
+    inp.oninput = function(){
+      inp.value = inp.value.replace(/\D/g, '').slice(0, 4);
+      var q = parseInt(inp.value, 10) || 0;
+      var c = S.carrito[cod] || (S.carrito[cod] = { cantidad: 0 });
+      c.cantidad = q;
+      var card = inp.closest('.prod');
+      card.classList.toggle('sel', q > 0);
+      card.querySelector('[data-menos]').disabled = !q;
+      pintarBarra();
+    };
+    inp.onkeydown = function(e){ if (e.key === 'Enter') inp.blur(); };
+    inp.onchange = function(){ var c = S.carrito[cod]; if (c && !c.cantidad && c.precio === undefined) delete S.carrito[cod]; };
+  });
   if (S.edicion) $('#cancelar-ed').onclick = cancelarEdicion;
   pintarBarra();
 };
