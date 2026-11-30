@@ -86,6 +86,7 @@ textarea.in{min-height:70px;resize:vertical}
 .opciones button{border:2px solid var(--linea);background:#fff;border-radius:12px;padding:12px 8px;font-size:14px;text-align:center}
 .opciones button b{display:block;font-size:15px}
 .opciones button.act{border-color:var(--verde2);background:var(--verde-claro);color:var(--verde)}
+.opciones button:last-child:nth-child(odd){grid-column:span 2}
 .tot{display:flex;justify-content:space-between;padding:4px 0}
 .tot.grande{font-size:22px;font-weight:800;color:var(--verde);border-top:2px solid var(--linea);margin-top:6px;padding-top:10px}
 .tot.pesos{color:var(--gris);font-size:15px}
@@ -494,7 +495,7 @@ function calcCobro(){
   var total = r2(Math.max(0, t.sub - desc));
   var tp = c ? aPesos(total, c) : 0;
   var pagado = 0;
-  if (C.modo === 'usd' || C.modo === 'ars' || C.modo === 'transf' || C.modo === 'zelle') pagado = total;
+  if (C.modo === 'usd' || C.modo === 'ars' || C.modo === 'transf' || C.modo === 'zelle' || C.modo === 'paypal') pagado = total;
   if (C.modo === 'mixto') C.pagos.forEach(function(p){ var m = num(p.monto); pagado += enDolares(p.forma) ? m : (c ? m / c : 0); });
   pagado = r2(pagado);
   var falta = r2(total - pagado);
@@ -526,7 +527,7 @@ VISTAS.cobrar = function(){
   // Pago
   html += '<div class="card"><h3>¿Cómo paga?</h3><div class="opciones" id="modos">' +
     [['usd', '💵', 'Dólares', 'todo en efectivo'], ['ars', '💰', 'Pesos', 'efectivo, al blue'], ['transf', '🏦', 'Transferencia', 'en pesos, al blue'],
-     ['zelle', '🇺🇸', 'Zelle', 'en dólares'], ['cc', '📒', 'Queda debiendo', 'cuenta corriente'], ['mixto', '➗', 'Parte y parte', 'mezcla o seña']].map(function(m){
+     ['zelle', '🇺🇸', 'Zelle', 'en dólares'], ['paypal', '🅿️', 'PayPal', 'en dólares'], ['cc', '📒', 'Queda debiendo', 'cuenta corriente'], ['mixto', '➗', 'Parte y parte', 'mezcla o seña']].map(function(m){
       return '<button data-m="' + m[0] + '" class="' + (C.modo === m[0] ? 'act' : '') + '">' + m[1] + '<b>' + m[2] + '</b>' + m[3] + '</button>';
     }).join('') + '</div><div id="mixto"></div><div id="pago-extra"></div></div>';
   // Notas
@@ -623,7 +624,7 @@ function pintarMixto(){
 // Cuenta y foto del comprobante cuando paga por transferencia o Zelle
 function pintarExtra(){
   var C = S.cobro, z = $('#pago-extra'); if (!z) return;
-  var unico = C.modo === 'transf' || C.modo === 'zelle';
+  var unico = C.modo === 'transf' || C.modo === 'zelle' || C.modo === 'paypal';
   var mixto = C.modo === 'mixto' && C.pagos.some(function(p){ return pideCuenta(p.forma); });
   if (!unico && !mixto) { z.innerHTML = ''; return; }
   z.innerHTML = '<div style="margin-top:12px">' + (unico ? '<label class="campo"><span>¿A qué cuenta?</span>' + htmlCuenta('cb', C.cuenta) + '</label>' : '') +
@@ -641,6 +642,7 @@ function confirmarVenta(){
   if (C.modo === 'ars') pagos = [{ forma: 'Pesos', todo: true }];
   if (C.modo === 'transf') pagos = [{ forma: 'Transferencia', todo: true, cuenta: C.cuenta }];
   if (C.modo === 'zelle') pagos = [{ forma: 'Zelle', todo: true, cuenta: C.cuenta }];
+  if (C.modo === 'paypal') pagos = [{ forma: 'PayPal', todo: true, cuenta: C.cuenta }];
   if (C.modo === 'mixto') pagos = C.pagos.filter(function(p){ return num(p.monto) > 0; }).map(function(p){ return { forma: p.forma, monto: num(p.monto), cuenta: pideCuenta(p.forma) ? p.cuenta : '' }; });
   if (pagos.some(function(p){ return /^Transferencia/.test(p.forma) && !p.cuenta; })) return toast('Poné a qué cuenta transfirió.', true);
   if ((C.modo === 'ars' || C.modo === 'transf') && !k.cot) return toast('Sin cotización del blue no se puede cobrar en pesos.', true);
@@ -809,8 +811,8 @@ function empezarEdicion(v){
   if (v.cliente_datos) { C.cliente = v.cliente_datos; C.clienteId = v.cliente_datos.id; }
   if (v.descuento > 0) { if (/%$/.test(v.descuento_texto)) { C.descTipo = '%'; C.descValor = String(num(v.descuento_texto)); } else { C.descTipo = 'usd'; C.descValor = String(v.descuento); } }
   if (!v.pagos.length) C.modo = 'cc';
-  else if (v.pagos.length === 1 && Math.abs(v.pagos[0].monto_usd - v.total) < 0.01 && { 'Dólares': 1, 'Pesos': 1, 'Transferencia': 1, 'Zelle': 1 }[v.pagos[0].forma]) {
-    C.modo = { 'Dólares': 'usd', 'Pesos': 'ars', 'Transferencia': 'transf', 'Zelle': 'zelle' }[v.pagos[0].forma]; C.cuenta = v.pagos[0].cuenta || '';
+  else if (v.pagos.length === 1 && Math.abs(v.pagos[0].monto_usd - v.total) < 0.01 && { 'Dólares': 1, 'Pesos': 1, 'Transferencia': 1, 'Zelle': 1, 'PayPal': 1 }[v.pagos[0].forma]) {
+    C.modo = { 'Dólares': 'usd', 'Pesos': 'ars', 'Transferencia': 'transf', 'Zelle': 'zelle', 'PayPal': 'paypal' }[v.pagos[0].forma]; C.cuenta = v.pagos[0].cuenta || '';
   }
   else { C.modo = 'mixto'; C.pagos = v.pagos.map(function(pg){ return { forma: pg.forma, monto: String(pg.monto), cuenta: pg.cuenta || '' }; }); }
   C.fotoPrevia = v.pagos.some(function(pg){ return pg.foto_id; });
@@ -898,10 +900,10 @@ VISTAS.cliente = function(p){
   }).catch(fallo);
 };
 
-var FORMAS = [['Dólares', 'Efectivo en dólares'], ['Pesos', 'Efectivo en pesos'], ['Transferencia', 'Transferencia en pesos'], ['Transferencia US$', 'Transferencia en dólares'], ['Zelle', 'Zelle (dólares)']];
+var FORMAS = [['Dólares', 'Efectivo en dólares'], ['Pesos', 'Efectivo en pesos'], ['Transferencia', 'Transferencia en pesos'], ['Transferencia US$', 'Transferencia en dólares'], ['Zelle', 'Zelle (dólares)'], ['PayPal', 'PayPal (dólares)']];
 function nombreForma(f){ var x = FORMAS.filter(function(k){ return k[0] === f; })[0]; return x ? x[1] : f; }
-function enDolares(f){ return f === 'Dólares' || f === 'Transferencia US$' || f === 'Zelle'; }
-function pideCuenta(f){ return /^Transferencia/.test(f) || f === 'Zelle'; }
+function enDolares(f){ return f === 'Dólares' || f === 'Transferencia US$' || f === 'Zelle' || f === 'PayPal'; }
+function pideCuenta(f){ return /^Transferencia/.test(f) || f === 'Zelle' || f === 'PayPal'; }
 
 // Elegir la cuenta (de la lista de Ajustes, u "Otra" escrita a mano)
 function htmlCuenta(pref, valor){
@@ -1048,7 +1050,8 @@ VISTAS.cuentas = function(){
 VISTAS.mas = function(){
   cabecera('Más', false);
   var u = S.datos.usuario;
-  var items = [['resumen', '📊', 'Resumen y caja', 'Lo vendido y cobrado, hoy y en la temporada'], ['stock', '📦', 'Stock', 'Cuánto queda y cargar mercadería'],
+  var items = [['cajas', '🏦', 'Cuentas y cajas', 'Cuánta plata hay en cada cuenta y en efectivo'],
+    ['resumen', '📊', 'Resumen y caja', 'Lo vendido y cobrado, hoy y en la temporada'], ['stock', '📦', 'Stock', 'Cuánto queda y cargar mercadería'],
     ['productos', '🏷️', 'Productos y precios', 'Sets, precios y qué lleva cada uno'], ['usuarios', '🧑‍💼', 'Usuarios', 'Agregar vendedores y cambiar PIN'],
     ['ajustes', '⚙️', 'Ajustes', 'Nombre, teléfono, descuentos, dólar'], ['historial', '🕘', 'Historial de cambios', 'Quién hizo qué y cuándo']];
   $('#vista').innerHTML = '<div class="card lista menu">' + items.map(function(i){
@@ -1194,6 +1197,104 @@ VISTAS.ajustes = function(){
     };
   }).catch(fallo);
 };
+
+// ===========================================================================
+// CUENTAS Y CAJAS
+// ===========================================================================
+function plata(m, moneda){ return moneda === 'USD' ? usd(m) : pesos(m); }
+function iconoCaja(c){ return /^Efectivo/.test(c.cuenta) ? (c.moneda === 'USD' ? '💵' : '💰') : /zelle/i.test(c.cuenta) ? '🇺🇸' : /paypal/i.test(c.cuenta) ? '🅿️' : '🏦'; }
+
+VISTAS.cajas = function(){
+  cabecera('Cuentas y cajas', true);
+  $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
+  api('cajas').then(function(r){
+    if (S.vista !== 'cajas') return;
+    S.cajas = r.cajas;
+    var html = '<div class="kpis"><div class="kpi"><small>Total en dólares</small><b>' + usd(r.totalUsd) + '</b></div><div class="kpi"><small>Total en pesos</small><b>' + pesos(r.totalPesos) + '</b>' +
+      (cot() ? '<small>≈ ' + usd(r.totalPesos / cot()) + '</small>' : '') + '</div></div>';
+    html += '<div class="card lista">' + (r.cajas.length ? r.cajas.map(function(c, i){
+      return '<div class="item clic" data-i="' + i + '"><span class="ic" style="font-size:22px;width:32px;text-align:center">' + iconoCaja(c) + '</span><div class="info"><div class="t">' + esc(c.cuenta) + '</div>' +
+        '<div class="s">Entró ' + plata(c.entro, c.moneda) + (c.salio ? ' · salió ' + plata(c.salio, c.moneda) : '') + '</div></div>' +
+        '<div class="d"><b style="font-size:17px;color:' + (c.saldo < 0 ? 'var(--rojo)' : 'var(--verde)') + '">' + plata(c.saldo, c.moneda) + '</b><br><span class="muted">' + (c.moneda === 'USD' ? 'dólares' : 'pesos') + '</span></div></div>';
+    }).join('') : '<div class="vacio">Todavía no entró plata. Acá vas a ver cuánto hay en efectivo y en cada cuenta (Zelle, PayPal, bancos…).</div>') + '</div>' +
+      '<div class="aviso">Los cobros de ventas y pagos entran solos. Anotá acá los <b>retiros o gastos</b> y los <b>pases entre cuentas</b> para que el saldo sea el real. Si no coincide, usá <b>Ajustar saldo</b>.</div>' +
+      '<button class="btn full sec" id="cj-nueva">+ Cargar plata en otra cuenta</button>';
+    $('#vista').innerHTML = html;
+    $$('[data-i]').forEach(function(d){ d.onclick = function(){ var c = r.cajas[d.dataset.i]; abrir('caja', { cuenta: c.cuenta, moneda: c.moneda }); }; });
+    $('#cj-nueva').onclick = function(){ formMovimiento({ cuenta: '', moneda: 'USD' }, 'ingreso', true); };
+  }).catch(fallo);
+};
+
+VISTAS.caja = function(p){
+  cabecera(p.cuenta, true);
+  $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
+  api('caja', { cuenta: p.cuenta, moneda: p.moneda }).then(function(r){
+    if (S.vista !== 'caja') return;
+    var nombres = { cobro: 'Cobro', retiro: 'Retiro / gasto', ingreso: 'Ingreso', ajuste: 'Ajuste', pase: 'Pase' };
+    var html = '<div class="card" style="text-align:center"><div class="muted">' + iconoCaja(r) + ' Hay en ' + esc(r.cuenta) + '</div>' +
+      '<div class="grande-num" style="color:' + (r.saldo < 0 ? 'var(--rojo)' : 'var(--verde)') + '">' + plata(r.saldo, r.moneda) + '</div>' +
+      (r.moneda === 'ARS' && cot() ? '<div class="muted">≈ ' + usd(r.saldo / cot()) + ' al blue</div>' : '') + '</div>' +
+      '<div class="opciones" style="margin-bottom:12px"><button data-t="retiro">➖<b>Retiro o gasto</b>sale plata</button><button data-t="ingreso">➕<b>Ingreso</b>entra plata</button>' +
+      '<button data-t="pase">↔️<b>Pasar a otra</b>cuenta o caja</button><button data-t="ajuste">✏️<b>Ajustar saldo</b>al real</button></div>';
+    html += '<div class="card"><h3>Movimientos</h3>' + (r.movimientos.length ? '<div class="lista">' + r.movimientos.map(function(m){
+      return '<div class="item"><div class="info"><div class="t">' + esc(m.tipo === 'cobro' ? m.forma : (nombres[m.tipo] || m.tipo)) + '</div>' +
+        '<div class="s" style="white-space:normal">' + esc(m.detalle) + '</div><div class="muted">' + fecha(m.fecha) + (m.usuario ? ' · ' + esc(m.usuario) : '') + '</div>' +
+        (m.foto ? '<button class="btn chico sec" style="margin-top:4px;padding:4px 10px" data-foto="' + esc(m.pagoId) + '">📷 Ver comprobante</button>' : '') + '</div>' +
+        '<div class="d"><b style="color:' + (m.monto < 0 ? 'var(--rojo)' : 'var(--verde)') + '">' + (m.monto > 0 ? '+ ' : '− ') + plata(Math.abs(m.monto), r.moneda) + '</b>' +
+        (m.manual ? '<br><button class="btn chico rojo" style="padding:3px 8px;margin-top:4px" data-anm="' + esc(m.id) + '">Anular</button>' : '') + '</div></div>';
+    }).join('') + '</div>' : '<div class="muted">Sin movimientos.</div>') + '</div>';
+    $('#vista').innerHTML = html;
+    $$('[data-t]').forEach(function(b){ b.onclick = function(){ formMovimiento(r, b.dataset.t); }; });
+    $$('[data-foto]').forEach(function(b){ b.onclick = function(){ verFotoPago(b.dataset.foto); }; });
+    $$('[data-anm]').forEach(function(b){ b.onclick = function(){
+      preguntar({ titulo: '¿Anular este movimiento?', texto: 'El saldo vuelve a como estaba antes. Si era un pase, anulá también el de la otra cuenta.', boton: 'Anular', peligro: true }).then(function(si){
+        if (!si) return; api('anularMovimiento', { id: b.dataset.anm }).then(function(){ toast('Movimiento anulado'); ir('caja', p); }).catch(fallo); });
+    }; });
+  }).catch(fallo);
+};
+
+function formMovimiento(caja, tipo, nueva){
+  var titulos = { retiro: 'Retiro o gasto', ingreso: nueva ? 'Cargar plata en una cuenta' : 'Ingreso', pase: 'Pasar plata a otra cuenta', ajuste: 'Ajustar al saldo real' };
+  var otras = (S.cajas || []).filter(function(c){ return !(c.cuenta === caja.cuenta && c.moneda === caja.moneda); });
+  var nombresCuentas = ['Efectivo en dólares', 'Efectivo en pesos'].concat(S.datos.config.cuentas || []);
+  (S.cajas || []).forEach(function(c){ if (nombresCuentas.indexOf(c.cuenta) < 0) nombresCuentas.push(c.cuenta); });
+  var selMoneda = function(id, val){ return '<select class="in" id="' + id + '"><option value="USD"' + (val === 'USD' ? ' selected' : '') + '>Dólares</option><option value="ARS"' + (val === 'ARS' ? ' selected' : '') + '>Pesos</option></select>'; };
+  var h = abrirHoja('<h2>' + esc(titulos[tipo]) + '</h2>' +
+    (nueva ? '<label class="campo"><span>Cuenta o caja</span><input class="in" id="mv-cta" list="mv-lista" placeholder="Ej: Zelle Felipe, PayPal, Galicia"><datalist id="mv-lista">' +
+        nombresCuentas.map(function(n){ return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></label>' +
+        '<label class="campo"><span>Moneda</span>' + selMoneda('mv-mon', 'USD') + '</label>'
+      : '<p class="muted">' + esc(caja.cuenta) + ' · hay ' + plata(caja.saldo, caja.moneda) + '</p>') +
+    (tipo === 'pase' ? '<label class="campo"><span>¿A qué cuenta o caja?</span><select class="in" id="mv-dest">' +
+        otras.map(function(c, i){ return '<option value="' + i + '">' + esc(c.cuenta) + ' (' + (c.moneda === 'USD' ? 'dólares' : 'pesos') + ')</option>'; }).join('') +
+        '<option value="otra">Otra cuenta…</option></select></label>' +
+        '<div id="mv-otra" style="display:none"><label class="campo"><span>Nombre de la cuenta</span><input class="in" id="mv-dn" list="mv-lista2"><datalist id="mv-lista2">' +
+        nombresCuentas.map(function(n){ return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></label><label class="campo"><span>Moneda</span>' + selMoneda('mv-dm', caja.moneda) + '</label></div>' : '') +
+    '<label class="campo"><span id="mv-ml">' + (tipo === 'ajuste' ? 'Cuánto hay realmente' : 'Monto') + '</span><input class="in" id="mv-m" inputmode="decimal"></label>' +
+    (tipo === 'pase' ? '<label class="campo" id="mv-llega" style="display:none"><span>Cuánto llegó a la otra cuenta (en su moneda)</span><input class="in" id="mv-md" inputmode="decimal"></label>' : '') +
+    '<label class="campo"><span>Nota (opcional)</span><input class="in" id="mv-n" placeholder="' + (tipo === 'retiro' ? 'Ej: compra de mercadería' : tipo === 'pase' ? 'Ej: depósito en el banco' : '') + '"></label>' +
+    '<div class="fila-btn"><button class="btn sec" id="mv-no">Cancelar</button><button class="btn" id="mv-ok">Guardar</button></div>');
+  var destino = function(){
+    var v = $('#mv-dest').value;
+    if (v === 'otra') return { cuenta: ($('#mv-dn').value || '').trim(), moneda: $('#mv-dm').value };
+    return otras[v] ? { cuenta: otras[v].cuenta, moneda: otras[v].moneda } : { cuenta: '', moneda: caja.moneda };
+  };
+  var actPase = function(){
+    if (tipo !== 'pase') return;
+    $('#mv-otra').style.display = $('#mv-dest').value === 'otra' ? 'block' : 'none';
+    $('#mv-llega').style.display = destino().moneda !== caja.moneda ? 'block' : 'none';
+  };
+  if (tipo === 'pase') { $('#mv-dest', h).onchange = actPase; $('#mv-dm', h).onchange = actPase; actPase(); }
+  $('#mv-no', h).onclick = cerrarHoja;
+  $('#mv-ok', h).onclick = function(){
+    var d = { tipo: tipo, cuenta: nueva ? ($('#mv-cta').value || '').trim() : caja.cuenta, moneda: nueva ? $('#mv-mon').value : caja.moneda, monto: num($('#mv-m').value), nota: $('#mv-n').value };
+    if (!d.cuenta) return toast('Poné el nombre de la cuenta.', true);
+    if (tipo === 'pase') { var de = destino(); d.destino = de.cuenta; d.monedaDestino = de.moneda; d.montoDestino = num(($('#mv-md') || {}).value); }
+    api('movimiento', d).then(function(){
+      cerrarHoja(); toast('Guardado');
+      if (nueva) abrir('caja', { cuenta: d.cuenta, moneda: d.moneda }); else ir('caja', { cuenta: caja.cuenta, moneda: caja.moneda });
+    }).catch(fallo);
+  };
+}
 
 VISTAS.historial = function(){
   cabecera('Historial de cambios', true);
