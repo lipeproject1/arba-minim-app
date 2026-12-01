@@ -1202,6 +1202,7 @@ VISTAS.mas = function(){
   var u = S.datos.usuario;
   var items = [['pedidos', '📥', 'Pedidos de la página', 'Lo que piden los clientes online, y el link para compartir'],
     ['cajas', '🏦', 'Cuentas y cajas', 'Cuánta plata hay en cada cuenta y en efectivo'],
+    ['gastos', '💸', 'Gastos', 'Flete, embalaje, sueldos y otros gastos'],
     ['resumen', '📊', 'Resumen y caja', 'Lo vendido y cobrado, hoy y en la temporada'], ['stock', '📦', 'Stock', 'Cuánto queda y cargar mercadería'],
     ['productos', '🏷️', 'Productos y precios', 'Sets, precios y qué lleva cada uno'], ['usuarios', '🧑‍💼', 'Usuarios', 'Agregar vendedores y cambiar PIN'],
     ['ajustes', '⚙️', 'Ajustes', 'Nombre, teléfono, descuentos, dólar'], ['historial', '🕘', 'Historial de cambios', 'Quién hizo qué y cuándo']];
@@ -1223,12 +1224,21 @@ VISTAS.resumen = function(p){
     var cobros = Object.keys(r.cobros);
     var html = '<div class="kpis"><div class="kpi"><small>Vendido</small><b>' + usd(r.total) + '</b></div><div class="kpi"><small>Ventas</small><b>' + r.ventas + '</b></div>' +
       '<div class="kpi"><small>Cobrado (en US$)</small><b>' + usd(r.cobradoUsd) + '</b></div><div class="kpi"><small>Deuda total de clientes</small><b style="color:var(--rojo)">' + usd(r.deudaTotal) + '</b></div></div>';
+    html += '<div class="card"><h3>Ganancia</h3><table class="t">' +
+      '<tr><td>Vendido</td><td class="n">' + usd(r.total) + '</td></tr>' +
+      '<tr><td>− Costo de lo vendido' + (r.costoEstimado ? ' <span class="muted">(ventas viejas: con el costo de hoy)</span>' : '') + '</td><td class="n">− ' + usd(r.costoVendido) + '</td></tr>' +
+      '<tr><td><b>Ganancia bruta</b></td><td class="n"><b>' + usd(r.gananciaBruta) + '</b></td></tr>' +
+      Object.keys(r.gastos).filter(function(k){ return !/mercader/i.test(k); }).map(function(k){ return '<tr><td class="muted">− ' + esc(k) + '</td><td class="n muted">− ' + usd(r.gastos[k]) + '</td></tr>'; }).join('') +
+      '<tr><td>− Total gastos</td><td class="n">− ' + usd(r.gastosTotal) + '</td></tr>' +
+      '<tr><td><b>Ganancia neta</b></td><td class="n"><b style="font-size:18px;color:' + (r.ganancia < 0 ? 'var(--rojo)' : 'var(--verde)') + '">' + usd(r.ganancia) + '</b></td></tr></table>' +
+      (r.compraMercaderia ? '<div class="muted" style="margin-top:8px">Compra de mercadería en el período: ' + usd(r.compraMercaderia) + ' (no se resta acá porque ya está en el costo de lo vendido).</div>' : '') +
+      (r.costoVendido === 0 && r.total > 0 ? '<div class="aviso" style="margin-top:8px">Cargá el costo de cada artículo en <b>Stock</b> para ver la ganancia real.</div>' : '') + '</div>';
     html += '<div class="card"><h3>Caja: lo que entró</h3>' + (cobros.length ? '<table class="t">' + cobros.map(function(k){ var c = r.cobros[k];
       return '<tr><td>' + esc(k) + '</td><td class="n"><b>' + (c.moneda === 'USD' ? usd(c.monto) : pesos(c.monto)) + '</b>' + (c.moneda !== 'USD' ? '<div class="muted">≈ ' + usd(c.usd) + '</div>' : '') + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin cobros.</div>') +
       (r.descuentos > 0 ? '<div class="muted" style="margin-top:8px">Descuentos hechos: ' + usd(r.descuentos) + '</div>' : '') + '</div>';
     var prods = Object.keys(r.porProducto);
-    html += '<div class="card"><h3>Por producto</h3>' + (prods.length ? '<table class="t"><tr><th>Producto</th><th class="n">Cant.</th><th class="n">US$</th></tr>' + prods.map(function(k){ var x = r.porProducto[k];
-      return '<tr><td>' + esc(k) + '</td><td class="n">' + x.cantidad + '</td><td class="n">' + usd(x.total) + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin ventas.</div>') + '</div>';
+    html += '<div class="card"><h3>Por producto</h3>' + (prods.length ? '<table class="t"><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Vendido</th><th class="n">Ganancia</th></tr>' + prods.map(function(k){ var x = r.porProducto[k];
+      return '<tr><td>' + esc(k) + '</td><td class="n">' + x.cantidad + '</td><td class="n">' + usd(x.total) + '</td><td class="n">' + usd(x.total - (x.costo || 0)) + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin ventas.</div>') + '</div>';
     var vend = Object.keys(r.porVendedor);
     if (vend.length) html += '<div class="card"><h3>Por vendedor</h3><table class="t">' + vend.map(function(k){ var x = r.porVendedor[k];
       return '<tr><td>' + esc(k) + '</td><td class="n">' + x.ventas + ' ventas</td><td class="n">' + usd(x.total) + '</td></tr>'; }).join('') + '</table></div>';
@@ -1242,7 +1252,7 @@ VISTAS.stock = function(){
     $('#vista').innerHTML = '<div class="aviso">Cada set descuenta solo sus partes (etrog, lulav, hadasim y aravot). Cuando llega mercadería, tocá <b>+ Llegó</b>.</div>' +
       '<div class="card lista">' + stock.map(function(s){
         var cls = s.cantidad <= 0 ? 'deuda' : s.cantidad <= s.minimo ? 'oro' : 'ok';
-        return '<div class="item"><div class="info"><div class="t">' + esc(s.nombre) + '</div><div class="s">Aviso cuando quedan ' + s.minimo + ' · <span class="clic" data-ed="' + esc(s.codigo) + '" style="text-decoration:underline">editar</span></div></div>' +
+        return '<div class="item"><div class="info"><div class="t">' + esc(s.nombre) + '</div><div class="s">' + (s.costo ? 'Costo ' + usd(s.costo) + ' c/u · ' : '<span style="color:var(--rojo)">Sin costo</span> · ') + 'Aviso cuando quedan ' + s.minimo + ' · <span class="clic" data-ed="' + esc(s.codigo) + '" style="text-decoration:underline">editar</span></div></div>' +
           '<div class="d"><span class="badge ' + cls + '" style="font-size:16px">' + s.cantidad + '</span><div style="margin-top:6px;display:flex;gap:4px">' +
           '<button class="btn chico" data-suma="' + esc(s.codigo) + '">+ Llegó</button><button class="btn chico sec" data-fija="' + esc(s.codigo) + '">Contar</button></div></div></div>';
       }).join('') + '</div><button class="btn full sec" id="st-nuevo">+ Nuevo artículo de stock</button>';
@@ -1256,10 +1266,11 @@ VISTAS.stock = function(){
     var form = function(s){
       var h = abrirHoja('<h2>' + (s ? 'Editar artículo' : 'Nuevo artículo de stock') + '</h2><label class="campo"><span>Nombre</span><input class="in" id="si-n" value="' + esc(s ? s.nombre : '') + '"></label>' +
         (s ? '' : '<label class="campo"><span>Cantidad que hay ahora</span><input class="in" id="si-c" inputmode="numeric" value="0"></label>') +
+        '<label class="campo"><span>Costo por unidad (US$)</span><input class="in" id="si-co" inputmode="decimal" value="' + (s && s.costo ? s.costo : '') + '" placeholder="Lo que te cuesta a vos cada uno"></label>' +
         '<label class="campo"><span>Avisar cuando queden</span><input class="in" id="si-m" inputmode="numeric" value="' + (s ? s.minimo : 5) + '"></label>' +
         '<div class="fila-btn"><button class="btn sec" id="si-no">Cancelar</button><button class="btn" id="si-ok">Guardar</button></div>');
       $('#si-no', h).onclick = cerrarHoja;
-      $('#si-ok', h).onclick = function(){ api('guardarItemStock', { codigo: s ? s.codigo : '', nombre: $('#si-n').value, cantidad: $('#si-c') ? num($('#si-c').value) : 0, minimo: num($('#si-m').value) }).then(function(r){ cerrarHoja(); pintar(r.stock); refrescar().catch(function(){}); }).catch(fallo); };
+      $('#si-ok', h).onclick = function(){ api('guardarItemStock', { codigo: s ? s.codigo : '', nombre: $('#si-n').value, cantidad: $('#si-c') ? num($('#si-c').value) : 0, minimo: num($('#si-m').value), costo: num($('#si-co').value) }).then(function(r){ cerrarHoja(); toast('Guardado'); pintar(r.stock); refrescar().catch(function(){}); }).catch(fallo); };
     };
     $$('[data-ed]').forEach(function(b){ b.onclick = function(){ form(buscar(b.dataset.ed)); }; });
     $('#st-nuevo').onclick = function(){ form(null); };
@@ -1273,8 +1284,10 @@ VISTAS.productos = function(){
   var nombreStock = function(cod){ var s = stock.filter(function(x){ return x.codigo === cod; })[0]; return s ? s.nombre : cod; };
   $('#vista').innerHTML = '<div class="card lista">' + S.datos.productos.map(function(p){
     return '<div class="item clic' + (p.activo ? '' : ' anulada') + '" data-cod="' + esc(p.codigo) + '"><div class="info"><div class="t">' + esc(p.nombre) + (p.activo ? '' : ' (no se vende)') + '</div><div class="s">' +
-      esc(p.componentes.map(function(c){ return (c.cant > 1 ? c.cant + ' ' : '') + nombreStock(c.codigo); }).join(' + ')) + '</div></div><div class="d"><b>' + usd(p.precio) + '</b></div></div>';
-  }).join('') + '</div><button class="btn full sec" id="pr-nuevo">+ Producto nuevo</button>';
+      esc(p.componentes.map(function(c){ return (c.cant > 1 ? c.cant + ' ' : '') + nombreStock(c.codigo); }).join(' + ')) + '</div>' +
+      '<div class="s">' + (p.costo ? 'Costo ' + usd(p.costo) + ' · gana <b style="color:var(--verde)">' + usd(p.precio - p.costo) + '</b> (' + Math.round((p.precio - p.costo) / (p.precio || 1) * 100) + '%)'
+        : '<span style="color:var(--rojo)">Sin costo: cargalo en Stock</span>') + '</div></div><div class="d"><b>' + usd(p.precio) + '</b></div></div>';
+  }).join('') + '</div><div class="aviso">El costo de cada producto se calcula solo, sumando el costo de sus partes. Los costos se cargan en <b>Stock</b>.</div><button class="btn full sec" id="pr-nuevo">+ Producto nuevo</button>';
   var form = function(p){
     var comps = p ? p.componentes.map(function(c){ return { codigo: c.codigo, cant: c.cant }; }) : [];
     var h = abrirHoja('<h2>' + (p ? 'Editar producto' : 'Producto nuevo') + '</h2>' +
@@ -1463,7 +1476,7 @@ VISTAS.caja = function(p){
   $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
   api('caja', { cuenta: p.cuenta, moneda: p.moneda }).then(function(r){
     if (S.vista !== 'caja') return;
-    var nombres = { cobro: 'Cobro', retiro: 'Retiro / gasto', ingreso: 'Ingreso', ajuste: 'Ajuste', pase: 'Pase' };
+    var nombres = { cobro: 'Cobro', retiro: 'Retiro / gasto', ingreso: 'Ingreso', ajuste: 'Ajuste', pase: 'Pase', gasto: '💸 Gasto' };
     var html = '<div class="card" style="text-align:center"><div class="muted">' + iconoCaja(r) + ' Hay en ' + esc(r.cuenta) + '</div>' +
       '<div class="grande-num" style="color:' + (r.saldo < 0 ? 'var(--rojo)' : 'var(--verde)') + '">' + plata(r.saldo, r.moneda) + '</div>' +
       (r.moneda === 'ARS' && cot() ? '<div class="muted">≈ ' + usd(r.saldo / cot()) + ' al blue</div>' : '') + '</div>' +
@@ -1526,6 +1539,89 @@ function formMovimiento(caja, tipo, nueva){
       cerrarHoja(); toast('Guardado');
       if (nueva) abrir('caja', { cuenta: d.cuenta, moneda: d.moneda }); else ir('caja', { cuenta: caja.cuenta, moneda: caja.moneda });
     }).catch(fallo);
+  };
+}
+
+// ===========================================================================
+// GASTOS
+// ===========================================================================
+VISTAS.gastos = function(p){
+  cabecera('Gastos', true);
+  var temp = p.temporada || new Date().getFullYear();
+  $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
+  api('gastos', { temporada: temp }).then(function(r){
+    if (S.vista !== 'gastos') return;
+    var temps = r.temporadas.indexOf(temp) < 0 ? [temp].concat(r.temporadas) : r.temporadas;
+    var cats = Object.keys(r.porCategoria).sort(function(a, b){ return r.porCategoria[b] - r.porCategoria[a]; });
+    var html = '<div class="fila-btn" style="margin-bottom:10px"><select class="in" id="g-temp">' + temps.map(function(t){ return '<option' + (t == temp ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>' +
+      '<button class="btn" id="g-nuevo">+ Nuevo gasto</button></div>' +
+      '<div class="kpis"><div class="kpi"><small>Gastos ' + temp + '</small><b>' + usd(r.total) + '</b></div><div class="kpi"><small>Cantidad</small><b>' + r.gastos.filter(function(g){ return g.estado !== 'anulado'; }).length + '</b></div></div>';
+    if (cats.length) html += '<div class="card"><h3>Por categoría</h3><table class="t">' + cats.map(function(k){ return '<tr><td>' + esc(k) + '</td><td class="n"><b>' + usd(r.porCategoria[k]) + '</b></td></tr>'; }).join('') + '</table></div>';
+    html += '<div class="card lista">' + (r.gastos.length ? r.gastos.map(function(g){
+      return '<div class="item' + (g.estado === 'anulado' ? ' anulada' : '') + '"><div class="info"><div class="t">' + esc(g.categoria) + '</div>' +
+        (g.descripcion ? '<div class="s" style="white-space:normal">' + esc(g.descripcion) + '</div>' : '') +
+        '<div class="muted">' + fecha(g.fecha, false) + (g.cuenta ? ' · salió de ' + esc(g.cuenta) : '') + (g.estado === 'anulado' ? ' · anulado' : '') + '</div>' +
+        (g.foto ? '<button class="btn chico sec" style="margin-top:4px;padding:4px 10px" data-fg="' + esc(g.id) + '">📷 Ver recibo</button>' : '') + '</div>' +
+        '<div class="d"><b>' + (g.moneda === 'USD' ? usd(g.monto) : pesos(g.monto)) + '</b>' + (g.moneda === 'ARS' ? '<div class="muted">≈ ' + usd(g.monto_usd) + '</div>' : '') +
+        (g.estado !== 'anulado' ? '<button class="btn chico rojo" style="padding:3px 8px;margin-top:4px" data-ag="' + esc(g.id) + '">Anular</button>' : '') + '</div></div>';
+    }).join('') : '<div class="vacio">No hay gastos cargados en ' + temp + '.</div>') + '</div>';
+    $('#vista').innerHTML = html;
+    $('#g-temp').onchange = function(){ ir('gastos', { temporada: Number(this.value) }); };
+    $('#g-nuevo').onclick = formGasto;
+    $$('[data-fg]').forEach(function(b){ b.onclick = function(){
+      abrirHoja('<h2>Recibo del gasto</h2><div class="vacio">Cargando la foto…</div>');
+      api('fotoGasto', { id: b.dataset.fg }).then(function(f){
+        var h = abrirHoja('<h2>Recibo del gasto</h2><img src="data:' + esc(f.tipo) + ';base64,' + f.base64 + '" style="width:100%;border-radius:10px;border:1px solid var(--linea)"><button class="btn full sec" id="fg-x" style="margin-top:12px">Cerrar</button>');
+        $('#fg-x', h).onclick = cerrarHoja;
+      }).catch(function(e){ cerrarHoja(); fallo(e); });
+    }; });
+    $$('[data-ag]').forEach(function(b){ b.onclick = function(){
+      preguntar({ titulo: '¿Anular este gasto?', texto: 'Si salió de una cuenta, esa plata vuelve a aparecer en Cuentas y cajas.', boton: 'Anular', peligro: true }).then(function(si){
+        if (!si) return; api('anularGasto', { id: b.dataset.ag }).then(function(){ toast('Gasto anulado'); ir('gastos', { temporada: temp }); }).catch(fallo); });
+    }; });
+  }).catch(fallo);
+};
+
+function formGasto(){
+  var cats = S.datos.categoriasGastos && S.datos.categoriasGastos.length ? S.datos.categoriasGastos : ['Otros'];
+  var moneda = 'USD', foto = null, b = cot();
+  var hoy = new Date(), dos = function(x){ return ('0' + x).slice(-2); };
+  var h = abrirHoja('<h2>Nuevo gasto</h2>' +
+    '<label class="campo"><span>Categoría</span><select class="in" id="ng-cat">' + cats.map(function(c){ return '<option>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="campo"><span>Detalle (opcional)</span><input class="in" id="ng-d" placeholder="Ej: flete desde Ezeiza"></label>' +
+    '<span class="muted">Moneda</span><div class="seg" id="ng-mon" style="margin:4px 0 10px"><button data-m="USD" class="act">Dólares</button><button data-m="ARS">Pesos</button></div>' +
+    '<label class="campo"><span id="ng-ml">Monto en US$</span><input class="in" id="ng-m" inputmode="decimal"></label>' +
+    '<div class="muted" id="ng-eq" style="margin:-4px 0 10px"></div>' +
+    '<label class="campo"><span>¿De dónde salió la plata?</span><select class="in" id="ng-cta"></select></label>' +
+    '<label class="campo"><span>Fecha</span><input class="in" id="ng-f" type="date" value="' + hoy.getFullYear() + '-' + dos(hoy.getMonth() + 1) + '-' + dos(hoy.getDate()) + '"></label>' +
+    htmlFoto('ng') +
+    '<div class="fila-btn"><button class="btn sec" id="ng-no">Cancelar</button><button class="btn" id="ng-ok">Guardar gasto</button></div>');
+  var cajas = [];
+  var pintarCuentas = function(){
+    var nombres = [moneda === 'USD' ? 'Efectivo en dólares' : 'Efectivo en pesos'];
+    cajas.forEach(function(c){ if (c.moneda === moneda && nombres.indexOf(c.cuenta) < 0) nombres.push(c.cuenta); });
+    (S.datos.config.cuentas || []).forEach(function(c){ if (nombres.indexOf(c) < 0) nombres.push(c); });
+    $('#ng-cta').innerHTML = nombres.map(function(n){ return '<option>' + esc(n) + '</option>'; }).join('') + '<option value="">No descontar de ninguna cuenta</option>';
+  };
+  var act = function(){
+    var m = num($('#ng-m').value);
+    $('#ng-ml').textContent = moneda === 'USD' ? 'Monto en US$' : 'Monto en pesos';
+    $('#ng-eq').textContent = moneda === 'ARS' && m && b ? '≈ ' + usd(m / b) + ' (dólar blue de hoy ' + pesos(b) + ')' : '';
+  };
+  pintarCuentas();
+  api('cajas').then(function(r){ cajas = r.cajas; pintarCuentas(); }).catch(function(){});
+  $$('#ng-mon button').forEach(function(x){ x.onclick = function(){ moneda = x.dataset.m; $$('#ng-mon button').forEach(function(y){ y.className = y === x ? 'act' : ''; }); pintarCuentas(); act(); }; });
+  $('#ng-m', h).oninput = act;
+  activarFoto('ng', null, function(f){ foto = f; });
+  $('#ng-no', h).onclick = cerrarHoja;
+  $('#ng-ok', h).onclick = function(){
+    var m = num($('#ng-m').value);
+    if (!(m > 0)) return toast('Poné el monto.', true);
+    var bt = $('#ng-ok'); bt.disabled = true; bt.textContent = foto ? 'Subiendo foto…' : 'Guardando…';
+    api('guardarGasto', { categoria: $('#ng-cat').value, descripcion: $('#ng-d').value, moneda: moneda, monto: m, cotizacion: b,
+      cuenta: $('#ng-cta').value, fecha: $('#ng-f').value, foto: foto ? { tipo: foto.tipo, base64: foto.base64 } : null }).then(function(r){
+      cerrarHoja(); toast('Gasto guardado'); ir('gastos', { temporada: r.temporada });
+    }).catch(function(e){ bt.disabled = false; bt.textContent = 'Guardar gasto'; fallo(e); });
   };
 }
 
