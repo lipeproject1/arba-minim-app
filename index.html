@@ -892,6 +892,7 @@ VISTAS.cliente = function(p){
     }).join('') : '<div class="muted">Sin compras.</div>') + '</div>';
     html += '<div class="card"><h3>Pagos</h3>' + (r.pagos.length ? '<div class="lista">' + r.pagos.map(function(pg){
       return '<div class="item' + (pg.estado === 'anulado' ? ' anulada' : '') + '"><div class="info"><div class="t">' + esc(nombreForma(pg.forma)) + (pg.moneda === 'ARS' ? ' · ' + pesos(pg.monto) : '') + '</div>' +
+        (pg.moneda === 'ARS' && pg.cotizacion ? '<div class="s">💵 Al dólar blue de ese día: ' + pesos(pg.cotizacion) + '</div>' : '') +
         (pg.cuenta ? '<div class="s">🏦 A la cuenta: <b>' + esc(pg.cuenta) + '</b></div>' : '') + (pg.nota ? '<div class="s">📝 ' + esc(pg.nota) + '</div>' : '') +
         '<div class="s">' + fecha(pg.fecha) + (pg.venta_nro ? ' · en la venta Nº ' + pg.venta_nro : ' · pago a cuenta') + (pg.estado === 'anulado' ? ' · anulado' : '') + '</div>' +
         (pg.foto_id ? '<button class="btn chico sec" style="margin-top:6px;padding:5px 10px" data-foto="' + esc(pg.id) + '">📷 Ver comprobante</button>' : '') + '</div><div class="d">' + usd(pg.monto_usd) +
@@ -985,7 +986,8 @@ function verFotoPago(id){
 
 function formPago(c, saldo){
   var b = cot(), foto = null, cuenta = '';
-  var h = abrirHoja('<h2>Pago de ' + esc(c.nombre) + '</h2>' + (saldo > 0.009 ? '<p>Debe <b>' + usd(saldo) + '</b>' + (b ? ' (' + pesos(aPesos(saldo, b)) + ')' : '') + '</p>' : '') +
+  var h = abrirHoja('<h2>Pago de ' + esc(c.nombre) + '</h2>' + (saldo > 0.009 ? '<p id="fp-debe"></p>' : '') +
+    '<div class="aviso" id="fp-blue" style="padding:8px 12px"></div>' +
     '<label class="campo"><span>Cómo pagó</span><select class="in" id="fp-f">' + FORMAS.map(function(f){ return '<option value="' + esc(f[0]) + '">' + esc(f[1]) + '</option>'; }).join('') + '</select></label>' +
     '<div id="fp-cuenta"></div>' +
     '<label class="campo"><span id="fp-l">Monto en US$</span><input class="in" id="fp-m" inputmode="decimal"></label>' +
@@ -1012,6 +1014,18 @@ function formPago(c, saldo){
   $('#fp-m', h).oninput = function(){ todo = false; act(); };
   if ($('#fp-todo', h)) $('#fp-todo', h).onclick = function(){ todo = true; $('#fp-m').value = montoTodo(); act(); };
   activarFoto('fp', null, function(f){ foto = f; });
+  // El pago en pesos se calcula con el dólar blue de HOY (no el del día de la venta).
+  var pintarBlue = function(actualizando){
+    if ($('#fp-debe')) $('#fp-debe').innerHTML = 'Debe <b>' + usd(saldo) + '</b>' + (b ? ' · hoy son <b>' + pesos(aPesos(saldo, b)) + '</b>' : '');
+    $('#fp-blue').innerHTML = b ? '💵 Dólar blue de hoy: <b>' + pesos(b) + '</b>' + (actualizando ? ' <span class="muted">(actualizando…)</span>' : '') +
+      '<div class="muted">Si paga en pesos, se convierte a este valor.</div>' : 'Buscando el dólar blue de hoy…';
+  };
+  pintarBlue(true);
+  api('blue').then(function(nb){
+    S.datos.blue = nb; guardar('am_inicio', S.datos); b = nb.venta;
+    if (todo) $('#fp-m').value = montoTodo();
+    pintarBlue(false); act();
+  }).catch(function(){ pintarBlue(false); });
   $('#fp-no', h).onclick = cerrarHoja;
   $('#fp-ok', h).onclick = function(){
     var f = $('#fp-f').value, m = num($('#fp-m').value);
