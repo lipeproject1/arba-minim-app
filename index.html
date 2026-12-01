@@ -1354,7 +1354,10 @@ VISTAS.ajustes = function(){
   api('config').then(function(cfg){
     $('#vista').innerHTML = '<div class="card">' + cfg.map(function(c){
       return '<label class="campo"><span>' + esc(c.descripcion || c.clave) + '</span><input class="in" data-k="' + esc(c.clave) + '" value="' + esc(c.valor) + '"></label>';
-    }).join('') + '<button class="btn full" id="aj-ok">Guardar</button></div>';
+    }).join('') + '<button class="btn full" id="aj-ok">Guardar</button></div>' +
+      '<div class="card"><h3>Empezar en blanco</h3><p class="muted" style="margin-top:0">Borra las ventas, pagos y otros datos de prueba. Los productos, precios, costos, usuarios y ajustes (como tus cuentas) no se tocan.</p>' +
+      '<button class="btn full rojo" id="aj-borrar">🧹 Borrar datos de prueba</button></div>';
+    $('#aj-borrar').onclick = function(){ abrir('borrar'); };
     $('#aj-ok').onclick = function(){
       var valores = {}; $$('[data-k]').forEach(function(i){ valores[i.dataset.k] = i.value; });
       api('guardarConfig', { valores: valores }).then(function(){ toast('Ajustes guardados'); return refrescar(); }).catch(fallo);
@@ -1624,6 +1627,40 @@ function formGasto(){
     }).catch(function(e){ bt.disabled = false; bt.textContent = 'Guardar gasto'; fallo(e); });
   };
 }
+
+VISTAS.borrar = function(){
+  cabecera('Borrar datos de prueba', true);
+  $('#vista').innerHTML = '<div class="vacio">Cargando…</div>';
+  api('datosPrueba').then(function(n){
+    if (S.vista !== 'borrar') return;
+    var op = [['ventas', 'Ventas y pagos', n.ventas + ' ventas · ' + n.pagos + ' pagos (con sus PDF y fotos)', true],
+      ['pedidos', 'Pedidos de la página', n.pedidos + ' pedidos', true],
+      ['movimientos', 'Movimientos a mano en Cuentas y cajas', n.movimientos + ' movimientos (retiros, pases, ajustes)', true],
+      ['gastos', 'Gastos', n.gastos + ' gastos', true],
+      ['clientes', 'Clientes', n.clientes + ' clientes (dejalo sin marcar si alguno es real)', false]];
+    $('#vista').innerHTML = '<div class="aviso rojo"><b>Esto no se puede deshacer.</b> Marcá lo que querés borrar.</div>' +
+      '<div class="card">' + op.map(function(o){
+        return '<label style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--linea)"><input type="checkbox" data-op="' + o[0] + '"' + (o[3] ? ' checked' : '') + ' style="width:22px;height:22px;margin-top:2px">' +
+          '<span><b>' + esc(o[1]) + '</b><br><span class="muted">' + esc(o[2]) + '</span></span></label>';
+      }).join('') +
+      '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 0 0"><input type="checkbox" id="br-stock" checked style="width:22px;height:22px;margin-top:2px">' +
+      '<span><b>Devolver al stock</b> lo que descontaron esas ventas</span></label></div>' +
+      '<div class="card"><p class="muted" style="margin-top:0">No se tocan: productos, precios, costos, stock cargado, usuarios ni ajustes (tus cuentas siguen en la lista).</p>' +
+      '<label class="campo"><span>Para confirmar, escribí BORRAR</span><input class="in" id="br-conf" autocapitalize="characters" autocomplete="off"></label>' +
+      '<button class="btn full rojo" id="br-ok">🧹 Borrar lo marcado</button></div>';
+    $('#br-ok').onclick = function(){
+      var d = { confirmacion: $('#br-conf').value, devolverStock: $('#br-stock').checked };
+      $$('[data-op]').forEach(function(c){ d[c.dataset.op] = c.checked; });
+      if (String(d.confirmacion).trim().toUpperCase() !== 'BORRAR') return toast('Para confirmar escribí BORRAR.', true);
+      var b = $('#br-ok'); b.disabled = true; b.textContent = 'Borrando…';
+      api('borrarPrueba', d).then(function(r){
+        S.cola = []; guardarCola();
+        toast('Listo: ' + (r.borrado.join(', ') || 'nada') + '.');
+        return refrescar();
+      }).then(function(){ S.pila = []; ir('vender'); }).catch(function(e){ fallo(e); b.disabled = false; b.textContent = '🧹 Borrar lo marcado'; });
+    };
+  }).catch(fallo);
+};
 
 VISTAS.historial = function(){
   cabecera('Historial de cambios', true);
