@@ -210,7 +210,7 @@ function api(accion, datos){
     var listo = function(txt){ fin(); var r;
       try { r = JSON.parse(txt); } catch (e) { return mal(new Error('El servidor respondió algo raro. Probá de nuevo.')); }
       if (r.error) { if (r.sesion) { salirLocal(); } mal(new Error(r.error)); } else ok(r.data); };
-    var error = function(e){ fin(); mal(new Error('No hay conexión o el servidor no respondió. Probá de nuevo.' + (e && e.message ? ' (' + e.message + ')' : ''))); };
+    var error = function(e){ fin(); var x = new Error('No hay conexión o el servidor no respondió. Probá de nuevo.' + (e && e.message ? ' (' + e.message + ')' : '')); x.red = true; mal(x); };
     if (EN_GOOGLE) {
       google.script.run.withSuccessHandler(listo).withFailureHandler(error).api(pedido);
     } else {
@@ -348,6 +348,7 @@ function arrancar(){
 function refrescar(){
   return api('inicio').then(function(d){
     S.datos = d; guardar('am_inicio', d);
+    procesarCola();
     if (!S.vista || S.vista === 'login') ir('vender');
     else if (S.vista === 'vender' && !$('#hoja.on')) ir('vender', S.params);
     else cabecera($('#top h1') ? $('#top h1').textContent : '', !!$('#atras'));
@@ -392,7 +393,7 @@ function pantallaPrimerUso(){
   };
 }
 
-function salirLocal(){ S.token = ''; S.datos = null; guardar('am_token', null); guardar('am_inicio', null); S.carrito = {}; S.edicion = null; S.pila = []; pantallaLogin(); }
+function salirLocal(){ S.procesando = false; S.token = ''; S.datos = null; guardar('am_token', null); guardar('am_inicio', null); S.carrito = {}; S.edicion = null; S.pila = []; pantallaLogin(); }
 function salir(){ preguntar({ titulo: '¿Salir?', texto: 'Vas a tener que volver a poner tu usuario y PIN.', boton: 'Salir' }).then(function(si){
   if (!si) return; api('salir').catch(function(){}); salirLocal(); }); }
 
@@ -426,6 +427,7 @@ VISTAS.vender = function(){
   if (S.edicion) html += '<div class="edicion"><b>✏️ Corrigiendo la venta Nº ' + S.edicion.nro + '</b><button class="btn chico sec" id="cancelar-ed">Cancelar</button></div>';
   if (S.pedido) html += '<div class="edicion"><b>📥 Venta del pedido ' + esc(S.pedido.id) + ' de ' + esc(S.pedido.nombre) + '</b><button class="btn chico sec" id="cancelar-ped">Soltar</button></div>';
   if (!S.datos.blue) html += '<div class="aviso rojo">No se pudo traer el dólar blue. ' + esc(S.datos.errorBlue || '') + '</div>';
+  html += '<div id="avisos-cola"></div>';
   html += '<div class="prods">' + prods.map(function(p){
     var c = S.carrito[p.codigo], q = c ? c.cantidad : 0;
     var disp = p.disponible;
@@ -460,6 +462,7 @@ VISTAS.vender = function(){
     inp.onchange = function(){ var c = S.carrito[cod]; if (c && !c.cantidad && c.precio === undefined) delete S.carrito[cod]; };
   });
   if (S.edicion) $('#cancelar-ed').onclick = cancelarEdicion;
+  pintarCola();
   if (S.pedido) $('#cancelar-ped').onclick = function(){ S.pedido = null; S.carrito = {}; S.cobro = null; ir('pedidos'); };
   pintarBarra();
 };
@@ -490,7 +493,7 @@ function cancelarEdicion(){
 // COBRAR
 // ===========================================================================
 function nuevoCobro(){
-  return { clienteId: '', cliente: null, nuevo: null, descTipo: '', descValor: '', modo: '', pagos: [{ forma: 'Dólares', monto: '' }], notas: '', mandarMail: true, motivo: '' };
+  return { clienteId: '', cliente: null, nuevo: null, descTipo: '', descValor: '', modo: 'usd', pagos: [{ forma: 'Dólares', monto: '' }], notas: '', mandarMail: true, motivo: '' };
 }
 
 function calcCobro(){
@@ -653,6 +656,8 @@ function confirmarVenta(){
   if (pagos.some(function(p){ return /^Transferencia/.test(p.forma) && !p.cuenta; })) return toast('Poné a qué cuenta transfirió.', true);
   if ((C.modo === 'ars' || C.modo === 'transf') && !k.cot) return toast('Sin cotización del blue no se puede cobrar en pesos.', true);
   if (k.falta > 0.009 && !C.cliente && !C.nuevo) return toast('Queda saldo pendiente: elegí o cargá el cliente.', true);
+  if (!esDueno() && k.sub > 0 && k.desc / k.sub * 100 > S.datos.config.descuentoMax + 0.01) return toast('El descuento máximo permitido es ' + S.datos.config.descuentoMax + '%.', true);
+  if (k.falta < -0.009) return toast('Lo que paga supera el total.', true);
   var datos = {
     items: Object.keys(S.carrito).map(function(c){ var x = S.carrito[c]; return { codigo: c, cantidad: x.cantidad, precio: x.precio }; }),
     clienteId: C.cliente ? C.cliente.id : '', clienteNuevo: C.cliente ? null : C.nuevo,
@@ -660,16 +665,111 @@ function confirmarVenta(){
     cotizacion: k.cot, mandarMail: !!(mailCliente() && C.mandarMail), motivo: C.motivo,
     foto: C.foto ? { tipo: C.foto.tipo, base64: C.foto.base64 } : null
   };
+  if (!S.edicion) {
+    // Venta nueva: se muestra al instante y se guarda atrás (si se corta internet, reintenta sola).
+    if (S.pedido) datos.pedidoId = S.pedido.id;
+    datos.clave = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    var nombreCli = C.cliente ? C.cliente.nombre : (C.nuevo && C.nuevo.nombre) || 'Sin nombre';
+    S.cola.push({ clave: datos.clave, datos: datos, estado: 'pendiente', intentos: 0,
+      copia: { carrito: S.carrito, cobro: C, pedido: S.pedido || null },
+      resumen: { total: k.total, totalPesos: k.totalPesos, cliente: nombreCli, falta: k.falta } });
+    guardarCola();
+    S.carrito = {}; S.cobro = null; S.pedido = null; S.pila = [];
+    ir('listo', { clave: datos.clave });
+    procesarCola();
+    return;
+  }
   var b = $('#confirmar'); b.disabled = true; b.textContent = C.foto ? 'Subiendo foto…' : 'Guardando…';
-  var accion = S.edicion ? 'editarVenta' : 'crearVenta';
-  if (S.edicion) datos.nro = S.edicion.nro;
-  if (S.pedido && !S.edicion) datos.pedidoId = S.pedido.id;
-  api(accion, datos).then(function(v){
-    var eraEdicion = !!S.edicion;
+  datos.nro = S.edicion.nro;
+  api('editarVenta', datos).then(function(v){
     S.carrito = {}; S.cobro = null; S.edicion = null; S.pedido = null; S.pila = [];
-    ir('listo', { venta: v, edicion: eraEdicion });
-    refrescar().catch(function(){});
-  }).catch(function(e){ fallo(e); b.disabled = false; b.textContent = S.edicion ? 'Guardar corrección' : 'Confirmar venta'; });
+    terminarEnFondo(v, { mandarMail: datos.mandarMail, rehacer: true });
+    ir('listo', { venta: v, edicion: true });
+  }).catch(function(e){ fallo(e); b.disabled = false; b.textContent = 'Guardar corrección'; });
+}
+
+// ---------------------------------------------------------------------------
+// Ventas que se guardan "atrás" (la pantalla no espera al servidor)
+// ---------------------------------------------------------------------------
+S.cola = leerJson('am_cola') || [];
+S.procesando = false;
+S.terminando = {};
+function guardarCola(){ guardar('am_cola', S.cola); }
+
+function procesarCola(){
+  if (S.procesando || !S.token) return;
+  var item = S.cola.filter(function(x){ return x.estado === 'pendiente'; })[0];
+  if (!item) return;
+  S.procesando = true;
+  api('crearVenta', item.datos).then(function(v){
+    S.procesando = false;
+    S.cola = S.cola.filter(function(x){ return x.clave !== item.clave; }); guardarCola();
+    terminarEnFondo(v, { mandarMail: item.datos.mandarMail });
+    if (S.vista === 'listo' && S.params.clave === item.clave) { S.params.venta = v; VISTAS.listo(S.params); }
+    pintarCola();
+    if (S.cola.some(function(x){ return x.estado === 'pendiente'; })) procesarCola();
+    else refrescar().catch(function(){});
+  }).catch(function(e){
+    S.procesando = false;
+    if (e.red) {
+      item.intentos++; guardarCola();
+      clearTimeout(procesarCola._t); procesarCola._t = setTimeout(procesarCola, 10000);
+    } else {
+      item.estado = 'error'; item.error = e.message; guardarCola();
+      toast('La venta de ' + item.resumen.cliente + ' no se guardó: ' + e.message, true);
+      if (S.cola.some(function(x){ return x.estado === 'pendiente'; })) procesarCola();
+    }
+    if (S.vista === 'listo' && S.params.clave === item.clave) VISTAS.listo(S.params);
+    pintarCola();
+  });
+}
+
+function pintarCola(){
+  var z = $('#avisos-cola'); if (!z) return;
+  var pend = S.cola.filter(function(x){ return x.estado === 'pendiente'; });
+  var html = '';
+  if (pend.length) {
+    var sinRed = pend.some(function(x){ return x.intentos > 0; });
+    html += '<div class="aviso' + (sinRed ? ' rojo' : '') + '" style="display:flex;gap:8px;align-items:center"><span style="flex:1">' +
+      (sinRed ? '📶 Sin conexión: ' + pend.length + ' venta' + (pend.length > 1 ? 's' : '') + ' esperando para guardarse. Se reintenta sola.'
+        : '⏳ Guardando ' + pend.length + ' venta' + (pend.length > 1 ? 's' : '') + '…') + '</span>' +
+      (sinRed ? '<button class="btn chico sec" id="cola-ya">Reintentar</button>' : '') + '</div>';
+  }
+  S.cola.filter(function(x){ return x.estado === 'error'; }).forEach(function(x){
+    html += '<div class="aviso rojo"><b>No se guardó la venta de ' + esc(x.resumen.cliente) + ' (' + usd(x.resumen.total) + ')</b><div>' + esc(x.error) + '</div>' +
+      '<div class="fila-btn" style="margin-top:8px"><button class="btn chico" data-revisar="' + esc(x.clave) + '">Revisar y volver a confirmar</button>' +
+      '<button class="btn chico rojo" data-descartar="' + esc(x.clave) + '">Descartar</button></div></div>';
+  });
+  z.innerHTML = html;
+  if ($('#cola-ya')) $('#cola-ya').onclick = function(){ clearTimeout(procesarCola._t); procesarCola(); toast('Reintentando…'); };
+  $$('[data-revisar]').forEach(function(b){ b.onclick = function(){ revisarDeCola(b.dataset.revisar); }; });
+  $$('[data-descartar]').forEach(function(b){ b.onclick = function(){
+    preguntar({ titulo: '¿Descartar esta venta?', texto: 'No se guardó en el sistema. Si la descartás, se pierde.', boton: 'Descartar', peligro: true }).then(function(si){
+      if (!si) return; S.cola = S.cola.filter(function(x){ return x.clave !== b.dataset.descartar; }); guardarCola(); pintarCola(); });
+  }; });
+}
+
+function revisarDeCola(clave){
+  var x = S.cola.filter(function(y){ return y.clave === clave; })[0]; if (!x) return;
+  S.cola = S.cola.filter(function(y){ return y.clave !== clave; }); guardarCola();
+  S.edicion = null; S.carrito = x.copia.carrito; S.cobro = x.copia.cobro; S.pedido = x.copia.pedido; S.pila = [];
+  ir('vender'); abrir('cobrar');
+}
+
+// PDF y mail en segundo plano: el vendedor ya puede seguir vendiendo.
+function terminarEnFondo(v, op){
+  S.terminando[v.nro] = api('terminarVenta', { nro: v.nro, mandarMail: !!op.mandarMail, rehacer: !!op.rehacer }).then(function(v2){
+    if (S.vista === 'listo' && S.params.venta && S.params.venta.nro === v2.nro) {
+      S.params.venta = v2;
+      var z = $('#listo-mail');
+      if (z) z.innerHTML = (v2.mailEnviado ? '<div class="aviso verde" style="margin-top:12px">📧 Comprobante enviado por mail a ' + esc(v2.cliente_datos.mail) + '</div>' : '') +
+        (v2.avisos || []).map(function(a){ return '<div class="aviso rojo" style="margin-top:12px">' + esc(a) + '</div>'; }).join('');
+      var rm = $('#re-mail'); if (rm && v2.mailEnviado) rm.remove();
+    }
+    return v2;
+  });
+  S.terminando[v.nro].catch(function(){ delete S.terminando[v.nro]; });
+  return S.terminando[v.nro];
 }
 
 // ===========================================================================
@@ -677,13 +777,27 @@ function confirmarVenta(){
 // ===========================================================================
 VISTAS.listo = function(p){
   var v = p.venta;
+  if (!v) {
+    // Todavía guardándose (o con error)
+    var x = S.cola.filter(function(y){ return y.clave === p.clave; })[0];
+    cabecera('Venta', false);
+    if (!x) { $('#vista').innerHTML = '<div class="vacio">Listo.</div>'; return; }
+    var err = x.estado === 'error';
+    $('#vista').innerHTML = '<div class="card listo"><div class="ok" style="' + (err ? 'background:var(--rojo)' : 'background:var(--oro)') + '">' + (err ? '!' : '⏳') + '</div>' +
+      '<h2>' + (err ? 'No se pudo guardar' : x.intentos ? 'Sin conexión: se guarda apenas vuelva' : 'Guardando la venta…') + '</h2>' +
+      '<div class="grande-num">' + usd(x.resumen.total) + '</div><div class="muted">' + (x.resumen.totalPesos ? pesos(x.resumen.totalPesos) + ' · ' : '') + esc(x.resumen.cliente) + '</div>' +
+      (x.resumen.falta > 0.009 ? '<div class="aviso" style="margin-top:12px">Queda debiendo <b>' + usd(x.resumen.falta) + '</b> en su cuenta corriente.</div>' : '') +
+      (err ? '<div class="aviso rojo" style="margin-top:12px">' + esc(x.error) + '</div>' : '<div class="muted" style="margin-top:10px">Podés empezar la próxima venta: esta se termina de guardar sola.</div>') + '</div>' +
+      '<div class="pila">' + (err ? '<button class="btn full" id="ls-rev">Revisar y volver a confirmar</button>' : '') + '<button class="btn full oro" id="otra">🛒 Nueva venta</button></div>';
+    $('#otra').onclick = function(){ ir('vender'); };
+    if ($('#ls-rev')) $('#ls-rev').onclick = function(){ revisarDeCola(x.clave); };
+    return;
+  }
   cabecera(p.edicion ? 'Venta corregida' : 'Venta registrada', false);
-  var c = v.cliente_datos || {};
   var html = '<div class="card listo"><div class="ok">✓</div><h2>' + (p.edicion ? 'Venta Nº ' + v.nro + ' corregida' : 'Venta Nº ' + v.nro) + '</h2>' +
     '<div class="grande-num">' + usd(v.total) + '</div><div class="muted">' + pesos(v.total_pesos) + ' · ' + esc(v.cliente) + '</div>' +
     (v.saldo > 0.009 ? '<div class="aviso" style="margin-top:12px">Queda debiendo <b>' + usd(v.saldo) + '</b> en su cuenta corriente.</div>' : '') +
-    (v.mailEnviado ? '<div class="aviso verde" style="margin-top:12px">📧 Comprobante enviado por mail a ' + esc(c.mail) + '</div>' : '') +
-    (v.avisos || []).map(function(a){ return '<div class="aviso rojo" style="margin-top:12px">' + esc(a) + '</div>'; }).join('') + '</div>' +
+    '<div id="listo-mail"></div></div>' +
     '<div class="pila">' + botonesComprobante(v) + '<button class="btn full oro" id="otra">🛒 Nueva venta</button></div>';
   $('#vista').innerHTML = html;
   $('#otra').onclick = function(){ ir('vender'); };
@@ -703,16 +817,21 @@ function botonesComprobante(v){
 // (el celular solo deja abrir el menú de compartir justo después del toque).
 var PDF = { id: null, archivo: null, promesa: null };
 function prepararPdf(v){
-  if (PDF.id === v.pdf_id && PDF.promesa) return PDF.promesa;
-  PDF.id = v.pdf_id; PDF.archivo = null;
+  var id = v.nro + '|' + (S.terminando[v.nro] ? 'nuevo' : v.pdf_id);
+  if (PDF.id === id && PDF.promesa) return PDF.promesa;
+  PDF.id = id; PDF.archivo = null;
   var armar = function(r){
     var bin = atob(r.base64), bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     PDF.archivo = new File([bytes], r.archivo, { type: 'application/pdf' });
     return PDF.archivo;
   };
-  PDF.promesa = v.pdf_base64 ? Promise.resolve(armar({ base64: v.pdf_base64, archivo: v.pdf_nombre }))
-    : api('pdfVenta', { nro: v.nro }).then(function(r){ if (!PDF.id) PDF.id = r.pdf_id; return armar(r); });
+  PDF.promesa = S.terminando[v.nro] ? S.terminando[v.nro].then(function(v2){
+      if (!v2.pdf_base64) return api('pdfVenta', { nro: v.nro }).then(armar);
+      return armar({ base64: v2.pdf_base64, archivo: v2.pdf_nombre });
+    })
+    : v.pdf_base64 ? Promise.resolve(armar({ base64: v.pdf_base64, archivo: v.pdf_nombre }))
+    : api('pdfVenta', { nro: v.nro }).then(armar);
   PDF.promesa.catch(function(){ PDF.promesa = null; });
   return PDF.promesa;
 }
@@ -734,7 +853,14 @@ function mandarWhatsapp(v){
   } else planB();
 }
 function activarComprobante(v){
-  prepararPdf(v).catch(function(){});
+  var bw = $('#b-wa'), bp = $('#b-pdf');
+  if (!PDF.archivo || PDF.id !== v.nro + '|' + (S.terminando[v.nro] ? 'nuevo' : v.pdf_id)) {
+    bw.disabled = true; bp.disabled = true; bw.textContent = '⏳ Preparando el PDF…';
+  }
+  prepararPdf(v).then(function(){
+    if (!document.body.contains(bw)) return;
+    bw.disabled = false; bp.disabled = false; bw.textContent = '🟢 Mandar por WhatsApp con el PDF';
+  }).catch(function(){ bw.disabled = false; bp.disabled = false; bw.textContent = '🟢 Mandar por WhatsApp con el PDF'; });
   $('#b-wa').onclick = function(){ mandarWhatsapp(v); };
   $('#b-pdf').onclick = function(){ if (PDF.archivo) descargarPdf(PDF.archivo); else prepararPdf(v).then(descargarPdf).catch(fallo); };
   var b = $('#re-mail');
