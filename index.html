@@ -146,6 +146,7 @@ table.t .n{text-align:right}
 .x{background:none;border:0;font-size:20px;color:var(--rojo);padding:4px 8px}
 .edicion{background:var(--oro-claro);border:1px solid var(--oro);border-radius:12px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;font-size:14px}
 .edicion b{flex:1}
+input.in.precio-in{width:104px;text-align:right;padding:8px 10px;font-weight:700;font-size:17px}
 .precio-edit{background:none;border:0;border-bottom:1px dashed var(--verde);padding:0;color:var(--verde);font-weight:700}
 </style>
 </head>
@@ -414,6 +415,19 @@ function precioDe(cod){
   var p = productosVenta().filter(function(x){ return x.codigo === cod; })[0];
   return p ? p.precio : 0;
 }
+// Precio de lista (el de Productos y precios, o el original si se corrige una venta vieja)
+function precioLista(cod){
+  if (S.edicion) {
+    var it = S.edicion.detalle.filter(function(x){ return x.codigo === cod; })[0];
+    if (it) return it.lista !== undefined ? it.lista : it.precio;
+  }
+  var p = S.datos.productos.filter(function(x){ return x.codigo === cod; })[0];
+  return p ? p.precio : precioDe(cod);
+}
+function textoPrecio(k){
+  var pr = precioDe(k), l = precioLista(k), q = S.carrito[k].cantidad;
+  return 'Total ' + usd(pr * q) + (pr < l - 0.005 ? ' · <s>' + usd(l) + '</s> <span class="badge oro">−' + usd(l - pr) + ' c/u</span>' : pr > l + 0.005 ? ' · lista ' + usd(l) : '');
+}
 function totalCarrito(){
   var cant = 0, sub = 0;
   Object.keys(S.carrito).forEach(function(k){ var c = S.carrito[k]; if (c.cantidad > 0) { cant += c.cantidad; sub += c.cantidad * precioDe(k); } });
@@ -519,18 +533,13 @@ VISTAS.cobrar = function(){
   var html = '';
   // Cliente
   html += '<div class="card"><h3>Cliente</h3><div id="cli-zona"></div></div>';
-  // Detalle
-  html += '<div class="card"><h3>Detalle</h3><div class="lista">' + Object.keys(S.carrito).filter(function(k){ return S.carrito[k].cantidad > 0; }).map(function(k){
+  // Detalle con el precio de cada producto (se puede cambiar)
+  html += '<div class="card"><h3>Productos y precio</h3><div class="lista">' + Object.keys(S.carrito).filter(function(k){ return S.carrito[k].cantidad > 0; }).map(function(k){
     var p = productosVenta().filter(function(x){ return x.codigo === k; })[0] || { nombre: k };
-    var pr = precioDe(k), q = S.carrito[k].cantidad;
-    return '<div class="item"><div class="info"><div class="t">' + q + ' × ' + esc(p.nombre) + '</div><div class="s">' +
-      (dueno ? '<button class="precio-edit" data-precio="' + esc(k) + '">' + usd(pr) + ' c/u ✎</button>' : usd(pr) + ' c/u') + '</div></div><div class="d"><b>' + usd(pr * q) + '</b></div></div>';
-  }).join('') + '</div></div>';
-  // Descuento
-  html += '<div class="card"><h3>Descuento</h3><div class="seg" id="desc-tipo">' +
-    [['', 'Sin descuento'], ['%', 'En %'], ['usd', 'En US$']].map(function(o){ return '<button data-t="' + o[0] + '" class="' + (C.descTipo === o[0] ? 'act' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
-    (C.descTipo ? '<div style="margin-top:10px"><input class="in" id="desc-val" inputmode="decimal" placeholder="' + (C.descTipo === '%' ? 'Ej: 10' : 'Ej: 15') + '" value="' + esc(C.descValor) + '"></div>' +
-      (!dueno ? '<div class="muted" style="margin-top:6px">Máximo permitido: ' + S.datos.config.descuentoMax + '%</div>' : '') : '') + '</div>';
+    return '<div class="item"><div class="info"><div class="t">' + S.carrito[k].cantidad + ' × ' + esc(p.nombre) + '</div><div class="s" data-sub="' + esc(k) + '" style="white-space:normal">' + textoPrecio(k) + '</div></div>' +
+      '<div class="d"><span class="muted" style="font-size:12px;display:block">Precio c/u US$</span><input class="in precio-in" data-precio="' + esc(k) + '" inputmode="decimal" value="' + precioDe(k) + '" aria-label="Precio de ' + esc(p.nombre) + '"></div></div>';
+  }).join('') + '</div><div class="muted" style="margin-top:6px">Para venderlo más barato, cambiá el precio' +
+    (dueno ? '.' : ' (podés bajarlo hasta un ' + S.datos.config.descuentoMax + '%).') + '</div></div>';
   // Totales
   html += '<div class="card" id="totales"></div>';
   // Pago
@@ -549,16 +558,20 @@ VISTAS.cobrar = function(){
   pintarTotales();
   pintarMixto();
   pintarExtra();
-  $$('#desc-tipo button').forEach(function(b){ b.onclick = function(){ C.descTipo = b.dataset.t; if (!C.descTipo) C.descValor = ''; VISTAS.cobrar(); }; });
-  var dv = $('#desc-val'); if (dv) { dv.oninput = function(){ C.descValor = dv.value; pintarTotales(); pintarMixto(); }; }
   $$('#modos button').forEach(function(b){ b.onclick = function(){ C.modo = b.dataset.m; $$('#modos button').forEach(function(x){ x.className = x === b ? 'act' : ''; }); pintarTotales(); pintarMixto(); pintarExtra(); }; });
   $('#notas').oninput = function(){ C.notas = this.value; };
   if ($('#motivo')) $('#motivo').oninput = function(){ C.motivo = this.value; };
-  $$('[data-precio]').forEach(function(b){ b.onclick = function(){
-    var k = b.dataset.precio;
-    preguntar({ titulo: 'Precio especial', texto: 'Precio por unidad en dólares para esta venta.', campo: 'Precio US$', numero: true, valor: precioDe(k), boton: 'Cambiar' }).then(function(v){
-      if (v === null || v === '') return; S.carrito[k].precio = r2(num(v)); VISTAS.cobrar(); });
-  }; });
+  $$('[data-precio]').forEach(function(inp){
+    var k = inp.dataset.precio;
+    inp.onfocus = function(){ inp.select(); };
+    inp.oninput = function(){
+      inp.value = inp.value.replace(/[^\d.,]/g, '');
+      S.carrito[k].precio = inp.value === '' ? undefined : r2(num(inp.value));
+      $('[data-sub="' + k + '"]').innerHTML = textoPrecio(k);
+      pintarTotales(); pintarMixto();
+    };
+    inp.onblur = function(){ if (inp.value === '') inp.value = precioDe(k); };
+  });
   $('#confirmar').onclick = confirmarVenta;
 };
 
@@ -600,10 +613,13 @@ function pintarMailOp(){
 
 function pintarTotales(){
   var k = calcCobro();
-  $('#totales').innerHTML = (k.desc > 0 ? '<div class="tot"><span>Subtotal</span><span>' + usd(k.sub) + '</span></div><div class="tot"><span>Descuento</span><span>− ' + usd(k.desc) + '</span></div>' : '') +
+  var lista = r2(Object.keys(S.carrito).reduce(function(t, c){ return t + (S.carrito[c].cantidad > 0 ? S.carrito[c].cantidad * precioLista(c) : 0); }, 0));
+  $('#totales').innerHTML = (lista > k.sub + 0.005 ? '<div class="tot"><span>Precio de lista</span><span>' + usd(lista) + '</span></div><div class="tot"><span>Rebaja de precio</span><span>− ' + usd(lista - k.sub) + '</span></div>' : '') +
+    (k.desc > 0 ? '<div class="tot"><span>Subtotal</span><span>' + usd(k.sub) + '</span></div><div class="tot"><span>Descuento anterior <button class="btn chico sec" id="quitar-desc" style="padding:2px 8px">quitar</button></span><span>− ' + usd(k.desc) + '</span></div>' : '') +
     '<div class="tot grande"><span>Total</span><span>' + usd(k.total) + '</span></div>' +
     (k.cot ? '<div class="tot pesos"><span>En pesos (blue ' + pesos(k.cot) + ')</span><span><b>' + pesos(k.totalPesos) + '</b></span></div>' : '<div class="aviso rojo">Sin cotización del blue: solo se puede cobrar en dólares.</div>') +
     (S.cobro.modo === 'cc' ? '<div class="aviso" style="margin:8px 0 0">Queda en cuenta corriente: <b>' + usd(k.total) + '</b></div>' : '');
+  if ($('#quitar-desc')) $('#quitar-desc').onclick = function(){ S.cobro.descTipo = ''; S.cobro.descValor = ''; pintarTotales(); pintarMixto(); };
 }
 
 function pintarMixto(){
@@ -656,7 +672,16 @@ function confirmarVenta(){
   if (pagos.some(function(p){ return /^Transferencia/.test(p.forma) && !p.cuenta; })) return toast('Poné a qué cuenta transfirió.', true);
   if ((C.modo === 'ars' || C.modo === 'transf') && !k.cot) return toast('Sin cotización del blue no se puede cobrar en pesos.', true);
   if (k.falta > 0.009 && !C.cliente && !C.nuevo) return toast('Queda saldo pendiente: elegí o cargá el cliente.', true);
-  if (!esDueno() && k.sub > 0 && k.desc / k.sub * 100 > S.datos.config.descuentoMax + 0.01) return toast('El descuento máximo permitido es ' + S.datos.config.descuentoMax + '%.', true);
+  if (!esDueno()) {
+    var bajo = Object.keys(S.carrito).filter(function(c){
+      return S.carrito[c].cantidad > 0 && precioDe(c) < r2(precioLista(c) * (1 - S.datos.config.descuentoMax / 100)) - 0.005;
+    })[0];
+    if (bajo) {
+      var pb = productosVenta().filter(function(x){ return x.codigo === bajo; })[0] || { nombre: bajo };
+      return toast('El precio más bajo que podés poner a ' + pb.nombre + ' es ' + usd(r2(precioLista(bajo) * (1 - S.datos.config.descuentoMax / 100))) + '.', true);
+    }
+  }
+  if (Object.keys(S.carrito).some(function(c){ return S.carrito[c].cantidad > 0 && !(precioDe(c) >= 0); })) return toast('Revisá los precios.', true);
   if (k.falta < -0.009) return toast('Lo que paga supera el total.', true);
   var datos = {
     items: Object.keys(S.carrito).map(function(c){ var x = S.carrito[c]; return { codigo: c, cantidad: x.cantidad, precio: x.precio }; }),
@@ -1235,6 +1260,7 @@ VISTAS.resumen = function(p){
       (r.costoVendido === 0 && r.total > 0 ? '<div class="aviso" style="margin-top:8px">Cargá el costo de cada artículo en <b>Stock</b> para ver la ganancia real.</div>' : '') + '</div>';
     html += '<div class="card"><h3>Caja: lo que entró</h3>' + (cobros.length ? '<table class="t">' + cobros.map(function(k){ var c = r.cobros[k];
       return '<tr><td>' + esc(k) + '</td><td class="n"><b>' + (c.moneda === 'USD' ? usd(c.monto) : pesos(c.monto)) + '</b>' + (c.moneda !== 'USD' ? '<div class="muted">≈ ' + usd(c.usd) + '</div>' : '') + '</td></tr>'; }).join('') + '</table>' : '<div class="muted">Sin cobros.</div>') +
+      (r.rebajas > 0.005 ? '<div class="muted" style="margin-top:8px">Rebajas de precio hechas: ' + usd(r.rebajas) + '</div>' : '') +
       (r.descuentos > 0 ? '<div class="muted" style="margin-top:8px">Descuentos hechos: ' + usd(r.descuentos) + '</div>' : '') + '</div>';
     var prods = Object.keys(r.porProducto);
     html += '<div class="card"><h3>Por producto</h3>' + (prods.length ? '<table class="t"><tr><th>Producto</th><th class="n">Cant.</th><th class="n">Vendido</th><th class="n">Ganancia</th></tr>' + prods.map(function(k){ var x = r.porProducto[k];
